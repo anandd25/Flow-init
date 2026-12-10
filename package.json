@@ -1,0 +1,19 @@
+{
+  "name": "contextflow-canvas",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Forge app: ingest a GitHub repo, map it to a block canvas, inject AI-generated test cases into any block.",
+  "scripts": {
+    "selftest": "node --no-warnings scripts/selftest.mjs",
+    "dev:server": "node --no-warnings scripts/devserver.mjs",
+    "build:ui": "npm --prefix static/canvas run build",
+    "install:all": "npm install && npm --prefix static/canvas install"
+  },
+  "dependencies": {
+    "@forge/api": "^6.0.0",
+    "@forge/kvs": "^1.0.0",
+    "@forge/resolver": "^1.6.0",
+    "acorn": "^8.14.0",
+    "sucrase": "^3.35.0"
+  }
+}

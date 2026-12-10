@@ -1,0 +1,163 @@
+modules:
+  jira:issuePanel:
+    - key: contextflow-issue-panel
+      resource: canvas
+      resolver:
+        function: resolver
+      title: ContextFlow Canvas
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:globalPage:
+    - key: contextflow-global-page
+      resource: canvas
+      resolver:
+        function: resolver
+      title: ContextFlow Canvas
+  rovo:agent:
+    - key: contextflow-test-architect
+      name: ContextFlow Test Architect
+      description: Maps a repository to blocks, generates test cases for each block and injects them into the workflow.
+      prompt: resource:agent-resource;prompts/test-architect.txt
+      conversationStarters:
+        - Map the demo checkout repo and show me which blocks fail
+        - Which block is missing coverage for the discount rule?
+        - Inject a negative amount into chargeCard
+        - Post the block test report to this issue
+      actions:
+        - ingest-repo-to-blocks
+        - get-canvas-summary
+        - generate-block-tests
+        - run-block-tests
+        - sync-test-report
+  rovo:mcp:
+    - key: contextflow-mcp
+      name: ContextFlow Canvas
+      tools:
+        - ingest-repo-to-blocks
+        - get-canvas-summary
+        - generate-block-tests
+        - run-block-tests
+        - sync-test-report
+  action:
+    - key: ingest-repo-to-blocks
+      name: Map repository to blocks
+      function: act-ingest
+      actionVerb: CREATE
+      description: >
+        Reads a public GitHub repository (or the built-in demo checkout service), extracts its functions and call
+        graph and shows them as connected blocks on the ContextFlow canvas. Test cases are generated for every block.
+      inputs:
+        repoUrl:
+          title: Repository URL
+          type: string
+          required: false
+          description: GitHub URL such as https://github.com/owner/repo. Leave empty to use the demo repository.
+        branch:
+          title: Branch
+          type: string
+          required: false
+          description: Branch name. Defaults to the repository default branch.
+        useDemo:
+          title: Use demo repository
+          type: boolean
+          required: false
+          description: True to load the built-in demo checkout service.
+    - key: get-canvas-summary
+      name: Get canvas summary
+      function: act-summary
+      actionVerb: GET
+      description: >
+        Returns every block on the canvas with its number of generated tests, passed and failed tests, the failure
+        reasons, and the requirements that have no generated test yet.
+      inputs:
+        detail:
+          title: Detail
+          type: string
+          required: false
+          description: Optional free text, ignored. The summary always covers the whole canvas.
+    - key: generate-block-tests
+      name: Generate block tests
+      function: act-generate
+      actionVerb: UPDATE
+      description: >
+        Generates test cases (happy path, boundary, business rule, malformed input, security) for one block, grounded
+        in the Jira requirements. Uses an LLM when configured, otherwise static analysis.
+      inputs:
+        block:
+          title: Block name
+          type: string
+          required: true
+          description: Name of the block (function), for example chargeCard.
+    - key: run-block-tests
+      name: Run block tests
+      function: act-run
+      actionVerb: TRIGGER
+      description: >
+        Runs the test cases of one block in a sandbox and reports pass or fail. When injectArgsJson is given, runs
+        that single payload through the block instead and returns the output and downstream calls.
+      inputs:
+        block:
+          title: Block name
+          type: string
+          required: true
+          description: Name of the block (function), for example calculateTotals.
+        mode:
+          title: Mode
+          type: string
+          required: false
+          description: isolated (downstream blocks mocked) or integrated (downstream blocks run for real).
+        injectArgsJson:
+          title: Injected arguments
+          type: string
+          required: false
+          description: 'JSON array of positional arguments to inject into the block, for example [{"items":[{"price":5,"quantity":-1}]}].'
+    - key: sync-test-report
+      name: Post test report to Jira
+      function: act-report
+      actionVerb: CREATE
+      description: Posts a block-by-block test report as a comment on the current Jira issue.
+      inputs:
+        note:
+          title: Note
+          type: string
+          required: false
+          description: Optional free text, ignored.
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: act-ingest
+      handler: actions.ingestRepo
+    - key: act-summary
+      handler: actions.canvasSummary
+    - key: act-generate
+      handler: actions.generateBlockTests
+    - key: act-run
+      handler: actions.runBlockTests
+    - key: act-report
+      handler: actions.syncTestReport
+resources:
+  - key: canvas
+    path: static/canvas/dist
+  - key: agent-resource
+    path: resource/agent
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - storage:app
+  external:
+    fetch:
+      backend:
+        - api.github.com
+        - raw.githubusercontent.com
+        - api.openai.com
+        - openrouter.ai
+app:
+  runtime:
+    name: nodejs22.x
+# Atlassian will require app.rovo metadata (tag, description, keywords) for rovo:mcp apps from 2027-01-05.
+# The Forge CLI schema installed at build time (v14.2.0) rejects it, so it is not set yet. After upgrading
+# the CLI, add:
+#   rovo:
+#     tag: ctxflow
+#     description: Map a repo to blocks and inject AI test cases into any block.
+#     keywords: [testing, canvas, qa]
