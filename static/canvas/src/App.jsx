@@ -4,7 +4,7 @@ import BlockNode from './BlockNode.jsx';
 import Drawer from './Drawer.jsx';
 import { call, getContext } from './api.js';
 import { layout } from './layout.js';
-import { blockStats, short, touchedFromRun } from './utils.js';
+import { LANG, blockStats, short, touchedFromRun } from './utils.js';
 
 const nodeTypes = { block: BlockNode };
 
@@ -22,6 +22,7 @@ export default function App() {
   const [prefill, setPrefill] = useState(null);
   const [prefillKey, setPrefillKey] = useState(0);
   const [showReqs, setShowReqs] = useState(true);
+  const [showAbout, setShowAbout] = useState(false);
 
   const work = useCallback(async (key, fn) => {
     setBusy(key);
@@ -91,13 +92,14 @@ export default function App() {
   );
 
   const totals = useMemo(() => {
-    const t = { tests: 0, passed: 0, failed: 0 };
+    const t = { tests: 0, passed: 0, failed: 0, errors: 0 };
     if (!graph) return t;
     for (const b of graph.blocks) {
       const s = blockStats(tests[b.id], runs[b.id]);
       t.tests += s.total;
       t.passed += s.passed;
       t.failed += s.failed;
+      t.errors += s.errors;
     }
     return t;
   }, [graph, tests, runs]);
@@ -108,7 +110,7 @@ export default function App() {
     return graph.requirements.map((req) => {
       // only rule-based or AI cases prove a requirement; cases tagged by field-name overlap do not
       const related = all.filter((x) => x.c.requirement === req.text && (x.c.category === 'business_rule' || x.c.source === 'llm'));
-      const failed = related.filter((x) => x.r && x.r.status !== 'passed');
+      const failed = related.filter((x) => x.r && x.r.status === 'failed');
       const passed = related.filter((x) => x.r && x.r.status === 'passed');
       let tone = 'none';
       if (!related.length) tone = 'none';
@@ -126,6 +128,7 @@ export default function App() {
     setTab(nextTab);
   };
 
+  // demo: false (use repoUrl), true (JavaScript demo) or 'python'
   const ingest = (demo) =>
     work('ingest', async () => {
       const s = await call('ingest', { repoUrl: demo ? '' : repoUrl, branch, demo });
@@ -197,13 +200,16 @@ export default function App() {
           <span className="cf-logo">◈</span> ContextFlow
           {ctx?.issueKey && <span className="cf-issue">{ctx.issueKey}</span>}
         </div>
-        <input className="cf-input grow" placeholder="https://github.com/owner/repo (JS / TS)" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && repoUrl && ingest(false)} />
+        <input className="cf-input grow" placeholder="https://github.com/owner/repo (JS, TS, Python, Go, Java, C#, Ruby, PHP, Rust…)" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && repoUrl && ingest(false)} />
         <input className="cf-input branch" placeholder="branch" value={branch} onChange={(e) => setBranch(e.target.value)} />
         <button className="btn btn-primary" disabled={!!busy || !repoUrl} onClick={() => ingest(false)}>
           {busy === 'ingest' ? 'Mapping…' : 'Map repo'}
         </button>
-        <button className="btn" disabled={!!busy} onClick={() => ingest(true)}>
-          Load demo repo
+        <button className="btn" disabled={!!busy} onClick={() => ingest(true)} title="Built-in checkout service in JavaScript (real sandbox runs)">
+          Demo: JS
+        </button>
+        <button className="btn" disabled={!!busy} onClick={() => ingest('python')} title="Same checkout service in Python / Flask (LLM-simulated runs)">
+          Demo: Python
         </button>
         {graph && (
           <>
@@ -215,17 +221,50 @@ export default function App() {
             </button>
           </>
         )}
+        <button className="btn btn-icon" onClick={() => setShowAbout(true)} aria-label="About ContextFlow" title="About">
+          ⓘ
+        </button>
       </header>
+
+      {showAbout && (
+        <div className="cf-modal-bg" onClick={() => setShowAbout(false)}>
+          <div className="cf-modal" role="dialog" aria-label="About ContextFlow" onClick={(e) => e.stopPropagation()}>
+            <div className="cf-drawer-head">
+              <h3>About ContextFlow</h3>
+              <button className="btn btn-icon" onClick={() => setShowAbout(false)} aria-label="Close">
+                ✕
+              </button>
+            </div>
+            <p>
+              ContextFlow turns a GitHub repository into a workflow of connected blocks, one per function. You can generate test cases for any block, inject your own payload
+              between blocks, and see what reaches the blocks downstream. Results are tied to the requirements in the Jira issue.
+            </p>
+            <div className="label">How blocks run</div>
+            <ul className="cf-list">
+              <li>JavaScript and TypeScript run for real in an isolated sandbox.</li>
+              <li>Python, Go, Java, Kotlin, C#, Ruby, PHP, Rust and other languages are mapped from source and their runs are simulated by an LLM. These results are marked “simulated”.</li>
+            </ul>
+            <div className="label">LLMs used</div>
+            <p>
+              Due to constrained funds, this project uses free-tier LLMs: <b>Groq</b> as the primary model and <b>Google Gemini</b> as the fallback when Groq is rate-limited or
+              unavailable. Free tiers have low daily limits, so large repositories may hit them. Without any key, test generation falls back to static analysis.
+            </p>
+            <p className="muted">Current generator: {state?.engine?.label || 'loading…'}</p>
+          </div>
+        </div>
+      )}
 
       {graph && (
         <div className="cf-sub">
           <span>
             <b>{graph.meta.name}</b> · {graph.meta.branch} · {graph.blocks.length} blocks · {graph.edges.length} links
+            {graph.stats?.languages && ` · ${Object.keys(graph.stats.languages).map((l) => LANG[l] || l).join(', ')}`}
           </span>
           <span className="cf-totals">
             <span className="t-good">{totals.passed} passed</span>
             <span className="t-bad">{totals.failed} failed</span>
-            <span className="t-idle">{totals.tests - totals.passed - totals.failed} not run</span>
+            {totals.errors > 0 && <span className="t-warn">{totals.errors} could not run</span>}
+            <span className="t-idle">{totals.tests - totals.passed - totals.failed - totals.errors} not run</span>
           </span>
           <span className="muted">Generator: {state.engine.label}</span>
         </div>
@@ -246,10 +285,18 @@ export default function App() {
               ContextFlow reads a GitHub repo, turns its functions into connected blocks and generates test cases for each one. You can then inject any payload into
               any block and watch it flow through the blocks that follow.
             </p>
-            <button className="btn btn-primary btn-lg" disabled={!!busy} onClick={() => ingest(true)}>
-              {busy === 'ingest' ? 'Mapping…' : 'Load the demo checkout service'}
-            </button>
-            <p className="muted">The demo needs no GitHub access. Or paste a public JavaScript / TypeScript repository URL above.</p>
+            <div className="row-center">
+              <button className="btn btn-primary btn-lg" disabled={!!busy} onClick={() => ingest(true)}>
+                {busy === 'ingest' ? 'Mapping…' : 'Demo checkout service (JavaScript)'}
+              </button>
+              <button className="btn btn-lg" disabled={!!busy} onClick={() => ingest('python')}>
+                Same service in Python
+              </button>
+            </div>
+            <p className="muted">
+              The demos need no GitHub access. Or paste any public repository URL above. JavaScript and TypeScript run in a real sandbox; other languages are simulated by a
+              free-tier LLM (Groq, with Gemini as fallback).
+            </p>
             {!state && !error && <p className="muted">Loading…</p>}
           </div>
         ) : (

@@ -147,7 +147,7 @@ function computeRealSet(fnMeta, targetId, mode) {
     const [id, depth] = queue.shift();
     if (depth >= 8) continue;
     for (const c of fnMeta[id]?.callIds || []) {
-      if (!real.has(c) && fnMeta[c] && fnMeta[c].decl) {
+      if (!real.has(c) && fnMeta[c] && fnMeta[c].decl && fnMeta[c].runnable !== false) {
         real.add(c);
         queue.push([c, depth + 1]);
       }

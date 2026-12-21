@@ -28,5 +28,9 @@ export class AppController {
 export function helper(x: number) { return x * 2; }
 `;
 const g2 = buildGraph([{ path: 'src/app.controller.ts', content: nest }]);
-console.log('decorated file ->', JSON.stringify(g2.stats), g2.parseErrors.map((e) => e.error));
+console.log('decorated file ->', JSON.stringify(g2.stats), g2.blocks.map((b) => `${b.name}[${b.execution}${b.route ? ' ' + b.route.method + ' ' + b.route.path : ''}]`).join(' '));
+if (!g2.blocks.some((b) => b.name === 'AppController.hello' && b.execution === 'simulated') || !g2.blocks.some((b) => b.name === 'helper')) {
+  console.log('FAIL decorated TS fallback');
+  process.exitCode = 1;
+} else console.log('OK   decorated TS falls back to text extraction (simulated)');
 

@@ -3,14 +3,36 @@ export const short = (id) => String(id).split('::').pop();
 export function blockStats(tests = [], runs = {}) {
   let passed = 0;
   let failed = 0;
+  let errors = 0;
   for (const c of tests) {
     const r = runs[c.id];
     if (!r) continue;
     if (r.status === 'passed') passed++;
-    else failed++;
+    else if (r.status === 'failed') failed++;
+    else errors++; // could not run (for example no LLM key for a simulated language)
   }
-  return { total: tests.length, passed, failed, notRun: tests.length - passed - failed };
+  return { total: tests.length, passed, failed, errors, notRun: tests.length - passed - failed - errors };
 }
+
+export const LANG = {
+  javascript: 'JS',
+  typescript: 'TS',
+  python: 'Python',
+  go: 'Go',
+  java: 'Java',
+  kotlin: 'Kotlin',
+  csharp: 'C#',
+  ruby: 'Ruby',
+  php: 'PHP',
+  rust: 'Rust',
+  swift: 'Swift',
+  scala: 'Scala',
+  c: 'C',
+  cpp: 'C++',
+  dart: 'Dart',
+  lua: 'Lua',
+  elixir: 'Elixir'
+};
 
 export const KIND = {
   route: { label: 'Route', color: '#0C66E4', bg: '#E9F2FF' },

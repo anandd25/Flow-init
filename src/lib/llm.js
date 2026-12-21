@@ -1,30 +1,155 @@
-import { fetch } from '@forge/api';
+import { fetch as forgeFetch } from '@forge/api';
 
-// Optional LLM-backed test generation. Configure with `forge variables set --encrypt LLM_API_KEY <key>`.
-// LLM_BASE_URL (default https://api.openai.com/v1) must be a host declared under permissions.external.fetch.backend.
+// Local dev server (CONTEXTFLOW_DEV) runs outside Forge, where only Node's own fetch works.
+const fetch = (...a) => (process.env.CONTEXTFLOW_DEV ? globalThis.fetch(...a) : forgeFetch(...a));
+
+// Free-tier LLM access with automatic fallback: Groq first, Gemini second.
+// Both expose OpenAI-compatible chat endpoints. Keys and model names are Forge variables:
+//   forge variables set --encrypt GROQ_API_KEY <key>      (https://console.groq.com)
+//   forge variables set --encrypt GEMINI_API_KEY <key>    (https://aistudio.google.com)
+// Free-tier model names and quotas change often, so override them without code changes:
+//   forge variables set GROQ_MODEL <model>   /   forge variables set GEMINI_MODEL <model>
 
 const CATEGORIES = new Set(['happy_path', 'boundary', 'business_rule', 'malformed', 'security']);
 const EXPECTS = new Set(['accepts', 'rejects', 'handles', 'equals', 'subset']);
 
+const PROVIDERS = [
+  {
+    name: 'Groq',
+    key: () => process.env.GROQ_API_KEY,
+    url: () => `${(process.env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/$/, '')}/chat/completions`,
+    model: () => process.env.GROQ_MODEL || 'openai/gpt-oss-120b'
+  },
+  {
+    name: 'Gemini',
+    key: () => process.env.GEMINI_API_KEY,
+    url: () => `${(process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/$/, '')}/chat/completions`,
+    model: () => process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
+  }
+];
+
+let transport = null;
+/** Test hook: replaces the HTTP call. Signature: (provider, body) => Promise<{ ok, status, json() }>. */
+export function __setTransport(fn) {
+  transport = fn;
+}
+
+const active = () => PROVIDERS.filter((p) => !!p.key());
+
 export function llmConfigured() {
-  return !!process.env.LLM_API_KEY;
+  return active().length > 0;
 }
 
 export function llmLabel() {
-  return llmConfigured() ? `LLM (${process.env.LLM_MODEL || 'gpt-4o-mini'})` : 'static analysis';
+  const names = active().map((p) => `${p.name} (${p.model()})`);
+  if (!names.length) return 'static analysis';
+  return names.length === 1 ? names[0] : `${names[0]}, fallback ${names[1]}`;
 }
 
+function extractJson(text) {
+  const t = String(text || '').trim();
+  try {
+    return JSON.parse(t);
+  } catch (e) {
+    const m = t.match(/```(?:json)?\s*([\s\S]*?)```/i) || t.match(/(\{[\s\S]*\})/);
+    if (m) return JSON.parse(m[1]);
+    throw e;
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const RETRY_CAP_MS = 4000; // keep well inside the 25 s Forge resolver limit
+
+function retryDelay(res) {
+  const ra = res.headers && typeof res.headers.get === 'function' ? res.headers.get('retry-after') : null;
+  const s = Number(ra);
+  return Number.isFinite(s) && s > 0 ? s * 1000 : 1500;
+}
+
+/**
+ * Calls the first provider that answers with valid JSON. A 429 or 5xx is retried once on the same
+ * provider when the wait is short; otherwise the request moves on to the next provider.
+ * `reasoning` ('low' | 'medium' | 'high') is sent to gpt-oss models on Groq, which support it.
+ */
+export async function chatJSON(system, user, { maxTokens = 2200, reasoning } = {}) {
+  const errors = [];
+  for (const p of active()) {
+    const body = {
+      model: p.model(),
+      temperature: 0.1,
+      max_tokens: maxTokens,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user }
+      ]
+    };
+    if (reasoning && p.name === 'Groq' && /gpt-oss/.test(p.model())) body.reasoning_effort = reasoning;
+    const send = () =>
+      transport ? transport(p, body) : fetch(p.url(), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p.key()}` }, body: JSON.stringify(body) });
+    try {
+      let res = await send();
+      if (!res.ok && (res.status === 429 || res.status >= 500)) {
+        const wait = retryDelay(res);
+        if (wait <= RETRY_CAP_MS) {
+          await sleep(wait);
+          res = await send();
+        }
+      }
+      if (!res.ok) {
+        errors.push(`${p.name} HTTP ${res.status}${res.status === 429 ? ' (rate limited)' : res.status === 503 ? ' (overloaded)' : ''}`);
+        continue;
+      }
+      const data = await res.json();
+      const content = data.choices?.[0]?.message?.content;
+      return { json: extractJson(content), provider: p.name, model: p.model() };
+    } catch (e) {
+      errors.push(`${p.name}: ${e.message || e}`);
+    }
+  }
+  if (!errors.length) throw new Error('No LLM key configured. Set GROQ_API_KEY and/or GEMINI_API_KEY.');
+  throw new Error(`All LLM providers failed (${errors.join('; ')})`);
+}
+
+/** Shrinks payloads for the LLM: an array of more than 4 identical elements becomes {"__array_of": N, "each": X}. */
+export function compact(v) {
+  if (Array.isArray(v)) {
+    if (v.length > 4) {
+      const first = JSON.stringify(v[0]);
+      if (v.every((x) => JSON.stringify(x) === first)) return { __array_of: v.length, each: compact(v[0]) };
+    }
+    return v.map(compact);
+  }
+  if (v && typeof v === 'object') {
+    const o = {};
+    for (const k of Object.keys(v)) o[k] = compact(v[k]);
+    return o;
+  }
+  return v;
+}
+
+function hash(s) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return h;
+}
+
+const LANG_NOTE = (lang) =>
+  lang && !/^(javascript|typescript)$/.test(lang)
+    ? `The code is ${lang}. Express JSON arguments the way that language would receive them (objects as dicts/maps/structs, null as None/nil).`
+    : '';
+
 export async function llmTests(block, requirements, { max = 8 } = {}) {
-  const base = (process.env.LLM_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
-  const model = process.env.LLM_MODEL || 'gpt-4o-mini';
   const system =
-    'You are a senior QA engineer. You write precise, executable unit test cases for ONE function of a JavaScript/TypeScript repository. ' +
+    'You are a senior QA engineer. You write precise, executable test cases for ONE function of a source repository. ' +
     'Reply with a JSON object: {"tests":[{"title":string,"category":"happy_path|boundary|business_rule|malformed|security","args":[...],"expect":{"type":"accepts|rejects|handles|equals|subset","value":any},"rationale":string,"requirement":string|null,"mode":"isolated|integrated"}]}. ' +
-    '"args" is the positional argument list as JSON. Use the string "__MOCK__" for res/next/callback parameters. ' +
-    '"accepts" = valid input must succeed, "rejects" = must throw deliberately / return an error shape / respond 4xx, "handles" = must not crash. ' +
-    'Use "equals"/"subset" only when the expected output is certain from the code. Cover the stated requirements first, then edge cases.';
+    '"args" is the positional argument list as JSON (do not include self/this). Use the string "__MOCK__" for response/next/callback parameters. ' +
+    '"accepts" = valid input must succeed, "rejects" = must raise/throw deliberately, return an error value or respond 4xx, "handles" = must not crash. ' +
+    'Use "equals"/"subset" only when the expected output is certain from the code. Cover the stated requirements first, then edge cases. ' +
+    LANG_NOTE(block.lang);
   const user = JSON.stringify({
     function: block.name,
+    language: block.lang || 'javascript',
     file: block.file,
     parameters: block.params,
     ioContract: block.io,
@@ -33,26 +158,14 @@ export async function llmTests(block, requirements, { max = 8 } = {}) {
     code: block.code,
     maxTests: max
   });
-  const res = await fetch(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.LLM_API_KEY}` },
-    body: JSON.stringify({ model, temperature: 0.2, max_tokens: 1800, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] })
-  });
-  if (!res.ok) throw new Error(`LLM request failed (${res.status})`);
-  const data = await res.json();
-  const text = data.choices?.[0]?.message?.content || '{}';
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (e) {
-    throw new Error('LLM returned invalid JSON');
-  }
+  const { json, provider } = await chatJSON(system, user, { maxTokens: 2000 });
   const out = [];
-  for (const t of parsed.tests || []) {
+  for (const t of json.tests || []) {
     if (!t || !Array.isArray(t.args) || !t.expect || !EXPECTS.has(t.expect.type)) continue;
     out.push({
       id: 'l' + Math.abs(hash(block.id + t.title + JSON.stringify(t.args))).toString(36),
       source: 'llm',
+      provider,
       title: String(t.title || 'LLM test').slice(0, 120),
       category: CATEGORIES.has(t.category) ? t.category : 'boundary',
       args: t.args,
@@ -65,11 +178,49 @@ export async function llmTests(block, requirements, { max = 8 } = {}) {
     });
     if (out.length >= max) break;
   }
-  return out;
+  return { cases: out, provider };
 }
 
-function hash(s) {
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
-  return h;
+/**
+ * Languages other than JS/TS cannot run inside Forge, so an LLM traces the code like an interpreter.
+ * One call simulates several inputs for the same block. Results are labelled `simulated`.
+ */
+export async function llmSimulate(block, source, callees, items, mode) {
+  const system =
+    `You are a precise ${block.lang || 'code'} interpreter. You are given ONE function, the functions it calls, and a list of inputs. ` +
+    'For each input, trace the code exactly as it would run and report what happens. Do not guess beyond what the code does. ' +
+    (mode === 'integrated'
+      ? 'Callee functions run for real using the provided bodies. Third-party libraries, databases and network clients are mocked: they return plausible success values unless a mock override is given. '
+      : 'Callee functions listed under "callees" do NOT run. Treat each as a mock that returns a plausible value for its name (or the override from "mocks"). Third-party clients are mocked the same way. ') +
+    'Report crash=true only for unhandled runtime failures the code did not raise on purpose (null/None dereference, KeyError/IndexError, TypeError, ZeroDivision, panic, NullPointerException). ' +
+    `Use the exact semantics of ${block.lang || 'the language'} (for example in Python empty dicts, lists and strings are falsy, and "x" in s is a substring test). ` +
+    'Reply with JSON: {"results":[{"id":string,"trace":string,"outcome":"returned"|"threw","value":any,"error":{"name":string,"message":string,"crash":boolean}|null,"res":{"status":number,"body":any}|null,"calls":[{"target":string,"args":[...],"returned":any,"stub":"repo"|"external"|false}]}]}. ' +
+    '"res" is only for HTTP handlers that return or write a response. "calls" lists every call that leaves this function, in order, with the arguments actually passed. ' +
+    '"trace" comes first: list each condition in the order it is evaluated with its true/false value for this input, then the line that ends the function. Decide outcome and value only from that trace. ' +
+    'Inputs may contain {"__array_of": N, "each": X}: it stands for an array of N copies of X (so its length is N). ' +
+    'Compute arithmetic exactly and step by step before writing the value.';
+  const user = JSON.stringify({
+    function: { name: block.name, params: block.params, code: source },
+    callees,
+    mode,
+    inputs: items.map((i) => ({ id: i.id, args: compact(i.args), mocks: i.mocks && Object.keys(i.mocks).length ? compact(i.mocks) : undefined }))
+  });
+  const { json, provider, model } = await chatJSON(system, user, { maxTokens: 6000, reasoning: 'medium' });
+  const byId = new Map();
+  for (const r of json.results || []) {
+    if (!r || typeof r.id !== 'string') continue;
+    const threw = r.outcome === 'threw';
+    byId.set(r.id, {
+      outcome: threw ? 'threw' : 'returned',
+      value: threw ? undefined : r.value,
+      error: threw ? { name: String(r.error?.name || 'Error'), message: String(r.error?.message || ''), crash: !!r.error?.crash } : undefined,
+      res: r.res && typeof r.res.status === 'number' ? { status: r.res.status, body: r.res.body } : null,
+      calls: (Array.isArray(r.calls) ? r.calls : []).slice(0, 16).map((c) => ({ target: String(c.target || '?'), args: c.args, returned: c.returned, stub: c.stub === 'repo' || c.stub === 'external' ? c.stub : false })),
+      logs: r.trace ? [`trace: ${String(r.trace).slice(0, 400)}`] : [],
+      simulated: true,
+      provider,
+      model
+    });
+  }
+  return byId;
 }

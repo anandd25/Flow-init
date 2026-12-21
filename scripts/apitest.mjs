@@ -43,5 +43,12 @@ ok(gen.engine === 'static analysis' && gen.tests.some((t) => t.source === 'custo
 
 const bad = await call('inject', { blockId: charge.id, args: 'nope' });
 ok(!!bad.error, 'bad args produce error: ' + bad.error);
-const bad2 = await call('ingest', { repoUrl: 'https://github.com/x/y' });
-console.log('github ingest in dev (expected to fail locally):', bad2.error);
+const bad2 = await call('ingest', { repoUrl: 'https://github.com/this-owner-does-not-exist-zz/nope' });
+ok(/not found/i.test(bad2.error || ''), 'missing repo gives a clear error: ' + bad2.error);
+
+const py = await call('ingest', { demo: 'python' });
+ok(py.graph && py.graph.blocks.every((b) => b.lang === 'python' && b.execution === 'simulated'), 'python demo via resolver: ' + py.graph?.blocks.length + ' simulated blocks');
+
+const live = await call('ingest', { repoUrl: 'https://github.com/tiangolo/full-stack-fastapi-template/tree/master/backend/app' });
+if (live.error) console.log('SKIP live GitHub ingest (network or rate limit):', live.error);
+else ok(live.graph.edges.length > 5 && live.graph.stats.languages.python > 10, `live FastAPI ingest: ${live.graph.blocks.length} blocks, ${live.graph.edges.length} links, ${JSON.stringify(live.graph.stats.languages)}`);

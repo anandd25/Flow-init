@@ -43,8 +43,9 @@ modules:
       function: act-ingest
       actionVerb: CREATE
       description: >
-        Reads a public GitHub repository (or the built-in demo checkout service), extracts its functions and call
-        graph and shows them as connected blocks on the ContextFlow canvas. Test cases are generated for every block.
+        Reads a public GitHub repository in any common language (JavaScript, TypeScript, Python, Go, Java, Kotlin,
+        C#, Ruby, PHP, Rust and more) or a built-in demo checkout service, extracts its functions and call graph and
+        shows them as connected blocks on the ContextFlow canvas. Test cases are generated for every block.
       inputs:
         repoUrl:
           title: Repository URL
@@ -61,6 +62,11 @@ modules:
           type: boolean
           required: false
           description: True to load the built-in demo checkout service.
+        demoLanguage:
+          title: Demo language
+          type: string
+          required: false
+          description: javascript (default) or python. Only used with the demo repository.
     - key: get-canvas-summary
       name: Get canvas summary
       function: act-summary
@@ -80,7 +86,7 @@ modules:
       actionVerb: UPDATE
       description: >
         Generates test cases (happy path, boundary, business rule, malformed input, security) for one block, grounded
-        in the Jira requirements. Uses an LLM when configured, otherwise static analysis.
+        in the Jira requirements. Uses Groq (falling back to Gemini) when configured, otherwise static analysis.
       inputs:
         block:
           title: Block name
@@ -92,8 +98,9 @@ modules:
       function: act-run
       actionVerb: TRIGGER
       description: >
-        Runs the test cases of one block in a sandbox and reports pass or fail. When injectArgsJson is given, runs
-        that single payload through the block instead and returns the output and downstream calls.
+        Runs the test cases of one block and reports pass or fail. JavaScript/TypeScript blocks run in a sandbox;
+        other languages are simulated by an LLM and marked as simulated. When injectArgsJson is given, runs that
+        single payload through the block instead and returns the output and downstream calls.
       inputs:
         block:
           title: Block name
@@ -149,8 +156,8 @@ permissions:
       backend:
         - api.github.com
         - raw.githubusercontent.com
-        - api.openai.com
-        - openrouter.ai
+        - api.groq.com
+        - generativelanguage.googleapis.com
 app:
   runtime:
     name: nodejs22.x

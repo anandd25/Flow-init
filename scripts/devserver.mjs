@@ -2,6 +2,17 @@
 // Run `npm run dev:server`, then `npm --prefix static/canvas run dev` and open the Vite URL.
 // Only the demo repository works locally; GitHub, Jira and LLM calls need the Forge runtime.
 process.env.CONTEXTFLOW_DEV = '1';
+
+// Load keys from .env (see .env.example). Variables already set in the shell take precedence.
+const fs = await import('node:fs');
+if (fs.existsSync('.env')) {
+  const shell = { ...process.env };
+  process.loadEnvFile('.env');
+  Object.assign(process.env, shell);
+  const set = ['GROQ_API_KEY', 'GEMINI_API_KEY', 'GITHUB_TOKEN'].filter((k) => process.env[k]);
+  console.log(`Loaded .env (${set.length ? set.join(', ') + ' set' : 'no keys set'})`);
+}
+
 const { handler } = await import('../src/index.js');
 const http = await import('node:http');
 

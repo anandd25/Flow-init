@@ -1,6 +1,6 @@
 import React from 'react';
 import { Handle, Position } from '@xyflow/react';
-import { KIND } from './utils.js';
+import { KIND, LANG } from './utils.js';
 
 export default function BlockNode({ data }) {
   const { block, stats, touched, selected } = data;
@@ -16,6 +16,8 @@ export default function BlockNode({ data }) {
   } else if (stats.passed > 0) {
     tone = 'warn';
     label = `${stats.passed}/${stats.total} passed`;
+  } else if (stats.errors > 0) {
+    label = `${stats.errors} could not run`;
   }
   return (
     <div className={`cf-node tone-${tone} ${selected ? 'is-selected' : ''} ${touched ? 'is-touched' : ''}`}>
@@ -23,6 +25,10 @@ export default function BlockNode({ data }) {
       <div className="cf-node-top">
         <span className="cf-kind" style={{ color: kind.color, background: kind.bg }}>
           {kind.label}
+        </span>
+        <span className="cf-lang" title={block.execution === 'simulated' ? 'Runs are simulated by an LLM' : 'Runs in a real sandbox'}>
+          {LANG[block.lang] || block.lang}
+          {block.execution === 'simulated' ? ' · sim' : ''}
         </span>
         {block.route && (
           <span className="cf-route">

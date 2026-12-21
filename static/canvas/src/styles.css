@@ -109,3 +109,12 @@ select { height: 32px; border: 1px solid var(--border); border-radius: 4px; padd
 .tag { font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 1px 5px; border-radius: 3px; }
 .tag-real { background: #E9F2FF; color: #0055CC; } .tag-mock { background: #FFF7D6; color: #7F5F01; }
 .note { color: var(--blue); }
+.note-sim { color: #7F5F01; background: #FFF7D6; border-radius: 3px; padding: 1px 4px; display: inline; }
+.cf-lang { font-size: 11px; font-weight: 600; color: #44546F; background: #F1F2F4; border-radius: 3px; padding: 1px 6px; }
+.chip.chip-sim { background: #FFF7D6; color: #7F5F01; }
+.t-warn { color: var(--amber); }
+.row-center { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.cf-modal-bg { position: absolute; inset: 0; background: rgba(9,30,66,.45); z-index: 30; display: flex; align-items: center; justify-content: center; }
+.cf-modal { background: #fff; width: 560px; max-width: 92%; max-height: 90%; overflow: auto; border-radius: 8px; padding: 6px 18px 16px; box-shadow: 0 8px 28px rgba(9,30,66,.35); line-height: 1.5; }
+.cf-modal .cf-drawer-head { padding: 10px 0 0; }
+.cf-modal h3 { font-family: inherit; }

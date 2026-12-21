@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { CATEGORY, KIND, blockStats, pretty, short } from './utils.js';
+import { CATEGORY, KIND, LANG, blockStats, pretty, short } from './utils.js';
 
 const SRC_LABEL = { llm: 'AI', heuristic: 'static', custom: 'custom' };
+const srcLabel = (c) => (c.source === 'llm' && c.provider ? `AI · ${c.provider}` : SRC_LABEL[c.source] || c.source);
 
 function Json({ value }) {
   return <pre className="cf-json">{pretty(value)}</pre>;
@@ -18,9 +19,10 @@ function CaseCard({ c, result, busy, onRun, onUse }) {
           <div>{c.title}</div>
           <div className="cf-chips">
             <span className="chip">{CATEGORY[c.category] || c.category}</span>
-            <span className={`chip src-${c.source}`}>{SRC_LABEL[c.source] || c.source}</span>
+            <span className={`chip src-${c.source}`}>{srcLabel(c)}</span>
             <span className="chip">{c.mode === 'integrated' ? 'integrated' : 'isolated'}</span>
             <span className="chip">expects {c.expect.type}</span>
+            {result?.simulated && <span className="chip chip-sim">simulated{result.run?.provider ? ` · ${result.run.provider}` : ''}</span>}
           </div>
         </div>
         <button
@@ -112,6 +114,9 @@ function InjectPanel({ block, tests, injection, prefill, busy, onInject }) {
       <p className="muted">
         Send any payload into <b>{block.name}</b>
         {block.params.length ? ` (${block.params.join(', ')})` : ''}. Upstream blocks are skipped: you choose what arrives here.
+        {block.execution === 'simulated' && (
+          <span className="note-sim"> This is {LANG[block.lang] || block.lang} code, so the run is simulated by the LLM (Groq, then Gemini), not executed. Write arguments as JSON; objects become dicts/maps.</span>
+        )}
         {prefill?.note && <span className="note"> {prefill.note}</span>}
       </p>
       <div className="label">Arguments (JSON array)</div>
@@ -147,7 +152,9 @@ function InjectPanel({ block, tests, injection, prefill, busy, onInject }) {
       {run && (
         <div className="cf-result">
           <div className={`cf-case-msg msg-${injection.evaluation.status}`}>{injection.evaluation.message}</div>
-          <div className="label">Output ({run.mode}, {run.durationMs} ms)</div>
+          <div className="label">
+            Output ({run.mode}, {run.durationMs} ms{run.simulated ? `, simulated by ${run.provider || 'LLM'}` : ''})
+          </div>
           <Json value={run.res || (run.outcome === 'threw' ? { threw: run.error } : run.value)} />
           {run.logs && run.logs.length > 0 && (
             <>
@@ -198,6 +205,14 @@ export default function Drawer({ block, tests, runs, injection, engine, busy, ta
             <div className="label">Contract</div>
             <table className="cf-table">
               <tbody>
+                <tr>
+                  <td>Language</td>
+                  <td>{LANG[block.lang] || block.lang}</td>
+                </tr>
+                <tr>
+                  <td>Runs</td>
+                  <td>{block.execution === 'simulated' ? 'simulated by LLM (Groq → Gemini)' : 'real sandbox (Node vm)'}</td>
+                </tr>
                 <tr>
                   <td>Inputs</td>
                   <td>{block.io.inputs.length ? block.io.inputs.join(', ') : 'none'}</td>
@@ -250,7 +265,7 @@ export default function Drawer({ block, tests, runs, injection, engine, busy, ta
             </div>
             <p className="muted">
               Generator: <b>{engine.label}</b>
-              {!engine.llm && ' (set LLM_API_KEY to generate with an LLM)'}
+              {!engine.llm && ' (set GROQ_API_KEY and/or GEMINI_API_KEY to generate with an LLM)'}
             </p>
             {tests.length === 0 && <p className="muted">No tests yet.</p>}
             {tests.map((c) => (

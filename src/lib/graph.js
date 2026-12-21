@@ -1,4 +1,5 @@
 import { parseFile } from './parser.js';
+import { parsePolyglot, isJsLike, languageOf } from './polyglot.js';
 
 const EXTS = ['', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '/index.js', '/index.ts', '/index.mjs'];
 
@@ -48,11 +49,71 @@ function classify(f, externalCalls) {
   return 'logic';
 }
 
+const isRunnable = (f) => !f.noSandbox && (!f.lang || f.lang === 'javascript' || f.lang === 'typescript');
+const isAst = (f) => !f.noSandbox && (!f.lang || f.lang === 'javascript' || f.lang === 'typescript');
+
+const UTILITY_NAME = /(err|error|log|print|db|database|config|conf|util|helper|format|json|render|abort|fail|respond|response|serialize|env|getenv)/i;
+
+/**
+ * Picks the blocks to show. Workflows come first: the highest scoring functions that call other repo
+ * functions are added together with what they call (up to 3 levels). Shared utilities that everything
+ * calls (error builders, DB getters, loggers) are left out so they do not drown the real flow.
+ */
+function selectBlocks(all, ranked, funcs, fanIn, maxBlocks) {
+  if (all.length <= maxBlocks) return new Set(all.map((f) => f.id));
+  const hub = Math.max(4, Math.ceil(all.length * 0.06));
+  const utility = (f) => (fanIn[f.id] || 0) >= hub && f.callIds.length <= 1 && UTILITY_NAME.test(f.methodName || f.name);
+  const useful = (id) => funcs[id] && !utility(funcs[id]);
+  const keep = new Set();
+  const add = (id) => {
+    if (keep.size < maxBlocks && useful(id)) keep.add(id);
+  };
+  const seeds = ranked.filter((f) => !utility(f) && f.callIds.some(useful));
+  const perSeed = Math.max(3, Math.ceil(maxBlocks / 3));
+  for (const s of seeds) {
+    if (keep.size >= maxBlocks) break;
+    if (keep.has(s.id)) continue;
+    const before = keep.size;
+    add(s.id);
+    const queue = s.callIds.map((id) => [id, 1]);
+    const seen = new Set([s.id]);
+    while (queue.length && keep.size < maxBlocks && keep.size - before < perSeed) {
+      const [id, depth] = queue.shift();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      add(id);
+      if (depth < 3) for (const c of funcs[id]?.callIds || []) queue.push([c, depth + 1]);
+    }
+  }
+  for (const f of ranked) {
+    if (keep.size >= maxBlocks) break;
+    add(f.id);
+  }
+  return keep;
+}
+
 export function buildGraph(files, opts = {}) {
   const maxBlocks = opts.maxBlocks || 14;
   const fileSet = new Set(files.map((f) => f.path));
-  const parsed = files.map((f) => parseFile(f.path, f.content));
+  const parsed = files.map((f) => {
+    if (isJsLike(f.path)) {
+      const p = parseFile(f.path, f.content);
+      const lang = languageOf(f.path);
+      if (!p.ok) {
+        const fb = parsePolyglot(f.path, f.content, { jsFallback: true });
+        if (fb.ok && fb.functions.length) {
+          for (const fn of fb.functions) fn.lang = lang;
+          fb.fallbackReason = p.error;
+          return fb;
+        }
+      }
+      for (const fn of p.functions) fn.lang = lang;
+      return p;
+    }
+    return parsePolyglot(f.path, f.content);
+  });
   const parseErrors = parsed.filter((p) => !p.ok).map((p) => ({ file: p.path, error: p.error }));
+  const fallbackFiles = parsed.filter((p) => p.fallbackReason).map((p) => ({ file: p.path, reason: p.fallbackReason }));
   const ok = parsed.filter((p) => p.ok);
 
   const funcs = {};
@@ -93,8 +154,34 @@ export function buildGraph(files, opts = {}) {
     fileMeta[p.path] = { imports, consts: p.consts, stubNames: p.stubNames, classes: p.classes };
   }
 
+  // Non-JS languages: calls are bare names. Resolve them to a function of the same language, preferring
+  // the same file, then the same class, then a unique match anywhere in the repo.
+  const byLangName = new Map();
+  for (const f of Object.values(funcs)) {
+    if (isAst(f)) continue;
+    const bare = f.methodName || f.name;
+    const k = `${f.lang}|${bare}`;
+    if (!byLangName.has(k)) byLangName.set(k, []);
+    byLangName.get(k).push(f);
+  }
+  for (const f of Object.values(funcs)) {
+    if (isAst(f)) continue;
+    const callIds = new Set();
+    for (const c of f.calls) {
+      const cands = (byLangName.get(`${f.lang}|${c}`) || []).filter((x) => x.id !== f.id);
+      if (!cands.length) continue;
+      const pick = cands.find((x) => x.file === f.file && x.className === f.className) || cands.find((x) => x.file === f.file) || (cands.length === 1 ? cands[0] : cands.find((x) => !x.className));
+      if (pick) callIds.add(pick.id);
+    }
+    f.callIds = [...callIds];
+    f.callResolved = {};
+    const resolvedNames = new Set(f.callIds.map((id) => funcs[id].methodName || funcs[id].name));
+    f.externalCalls = (f.externalCalls || []).filter((e) => !resolvedNames.has(e.split('.').pop()));
+  }
+
   // call edges at function level
   for (const f of Object.values(funcs)) {
+    if (!isAst(f)) continue;
     const meta = fileMeta[f.file];
     const importByLocal = new Map(meta.imports.map((i) => [i.local, i]));
     const stubSet = new Set(meta.stubNames);
@@ -186,7 +273,7 @@ export function buildGraph(files, opts = {}) {
     f.score = (f.kind === 'route' ? 6 : 0) + (f.exported ? 2 : 0) + (fanIn[f.id] || 0) + f.callIds.length + (f.externalCalls.length ? 2 : 0) + (f.guards.length ? 1 : 0) + (f.throws ? 1 : 0);
   }
   const ranked = [...all].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
-  const keep = new Set(ranked.slice(0, maxBlocks).map((f) => f.id));
+  const keep = selectBlocks(all, ranked, funcs, fanIn, maxBlocks);
 
   // collapse edges through dropped functions
   const edges = [];
@@ -219,6 +306,8 @@ export function buildGraph(files, opts = {}) {
       line: f.line,
       exported: f.exported,
       route: f.routeInfo || null,
+      lang: f.lang || 'javascript',
+      execution: isRunnable(f) ? 'sandbox' : 'simulated',
       params: f.params.map((p) => p.name),
       code: f.decl.length > 3500 ? f.decl.slice(0, 3500) + '\n// ... truncated' : f.decl,
       io: { inputs: f.params.map((p) => p.name), returns: f.returns.length ? f.returns.join(' | ') : 'void', throws: f.throws, async: f.isAsync },
@@ -242,9 +331,16 @@ export function buildGraph(files, opts = {}) {
       implName: f.implName || null,
       decl: f.decl.length > 20000 ? null : f.decl,
       params: f.params.map((p) => p.name),
-      callIds: f.callIds
+      callIds: f.callIds,
+      lang: f.lang || 'javascript',
+      // fallback-extracted JS/TS is simulated, so sandbox metadata must not treat it as a class member
+      ...(f.noSandbox ? { kind: 'function', className: null } : {}),
+      runnable: isRunnable(f),
+      moduleContext: f.moduleContext || null
     };
   }
+  const languages = {};
+  for (const f of all) languages[f.lang || 'javascript'] = (languages[f.lang || 'javascript'] || 0) + 1;
 
   const hasEntry = new Set(blocks.map((b) => b.id));
   for (const e of edges) hasEntry.delete(e.to);
@@ -253,7 +349,8 @@ export function buildGraph(files, opts = {}) {
     edges,
     fnMeta,
     fileMeta,
-    stats: { files: files.length, parsed: ok.length, functions: all.length, blocks: blocks.length, edges: edges.length, entryBlocks: [...hasEntry] },
-    parseErrors
+    stats: { files: files.length, parsed: ok.length, functions: all.length, blocks: blocks.length, edges: edges.length, entryBlocks: [...hasEntry], languages, fallbackFiles: fallbackFiles.length },
+    parseErrors,
+    fallbackFiles
   };
 }

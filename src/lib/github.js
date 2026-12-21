@@ -1,8 +1,12 @@
-import { fetch } from '@forge/api';
+import { fetch as forgeFetch } from '@forge/api';
+import { POLYGLOT_EXTENSIONS } from './polyglot.js';
 
-const SRC_EXT = /\.(js|mjs|cjs|jsx|ts|tsx|mts|cts)$/i;
-const SKIP_DIR = /(^|\/)(node_modules|dist|build|out|coverage|vendor|\.next|\.git|__tests__|__mocks__|tests?|spec|e2e|cypress|storybook|docs?|examples?|migrations?|public|static|assets)(\/|$)/i;
-const SKIP_FILE = /(\.(test|spec|stories|min|d)\.[a-z]+$|(^|\/)(webpack|vite|rollup|jest|babel|eslint|prettier|tailwind|postcss|next|nuxt|gulpfile|gruntfile)[^/]*\.(js|ts|mjs|cjs)$|\.config\.(js|ts|mjs|cjs)$)/i;
+// Local dev server (CONTEXTFLOW_DEV) runs outside Forge, where only Node's own fetch works.
+const fetch = (...a) => (process.env.CONTEXTFLOW_DEV ? globalThis.fetch(...a) : forgeFetch(...a));
+
+const SRC_EXT = new RegExp(`\\.(js|mjs|cjs|jsx|ts|tsx|mts|cts|${POLYGLOT_EXTENSIONS.join('|')})$`, 'i');
+const SKIP_DIR = /(^|\/)(node_modules|dist|build|out|target|bin|obj|coverage|vendor|venv|\.venv|env|site-packages|__pycache__|\.next|\.git|\.gradle|\.idea|__tests__|__mocks__|tests?|spec|specs|testdata|e2e|cypress|storybook|docs?|examples?|samples?|migrations?|public|static|assets|third_party|generated|gen)(\/|$)/i;
+const SKIP_FILE = /(\.(test|spec|stories|min|d)\.[a-z]+$|(^|\/)test_[^/]*\.py$|_test\.(py|go)$|(Test|Tests|Spec)\.(java|kt|cs|scala|swift)$|_spec\.rb$|(^|\/)(setup|conftest|manage|wsgi|asgi)\.py$|\.pb\.go$|_pb2\.py$|(^|\/)(webpack|vite|rollup|jest|babel|eslint|prettier|tailwind|postcss|next|nuxt|gulpfile|gruntfile)[^/]*\.(js|ts|mjs|cjs)$|\.config\.(js|ts|mjs|cjs)$)/i;
 const MAX_FILES = 40;
 const MAX_FILE_BYTES = 60000;
 
@@ -26,7 +30,8 @@ async function gh(url, token) {
 function rank(path) {
   let s = 0;
   if (/(^|\/)src\//.test(path)) s += 3;
-  if (/(route|controller|handler|service|api|server|app|index|main|adapter|repo|model|util|lib)/i.test(path)) s += 2;
+  if (/(route|controller|handler|service|api|server|app|index|main|adapter|repo|model|util|lib|views?|core|domain|internal|pkg|cmd)/i.test(path)) s += 2;
+  if (/(^|\/)(app|src|lib|internal|pkg|cmd)\//.test(path)) s += 1;
   s -= path.split('/').length * 0.3;
   return s;
 }
@@ -44,7 +49,7 @@ export async function fetchRepoFiles({ repoUrl, branch, token }) {
     .filter((n) => !prefix || n.path.startsWith(prefix + '/'))
     .sort((a, b) => rank(b.path) - rank(a.path))
     .slice(0, MAX_FILES);
-  if (!candidates.length) throw new Error('No JavaScript/TypeScript source files found in that repository (other languages are not supported yet).');
+  if (!candidates.length) throw new Error('No supported source files found in that repository (JS, TS, Python, Go, Java, Kotlin, C#, Ruby, PHP, Rust, Swift, Scala, C/C++, Dart, Lua, Elixir).');
 
   const files = [];
   const queue = [...candidates];

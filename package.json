@@ -2,7 +2,7 @@
   "name": "contextflow-canvas",
   "version": "1.0.0",
   "private": true,
-  "description": "Forge app: ingest a GitHub repo, map it to a block canvas, inject AI-generated test cases into any block.",
+  "description": "Forge app: map a GitHub repo in any common language to a block canvas and inject AI-generated test cases between blocks (free-tier Groq, Gemini fallback).",
   "scripts": {
     "selftest": "node --no-warnings scripts/selftest.mjs",
     "dev:server": "node --no-warnings scripts/devserver.mjs",
