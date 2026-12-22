@@ -176,7 +176,7 @@ export async function ingest(scope, { repoUrl, branch, demo }, issueKey) {
 
 // ---------------------------------------------------------------- AI inject nodes
 
-const AI_FIELDS = ['id', 'x', 'y', 'fromId', 'toId', 'instruction', 'count', 'mode'];
+const AI_FIELDS = ['id', 'x', 'y', 'ox', 'oy', 'fromId', 'toId', 'instruction', 'description', 'count', 'mode'];
 const pickAi = (n) => Object.fromEntries(AI_FIELDS.filter((k) => n[k] !== undefined).map((k) => [k, n[k]]));
 
 export async function saveAiNode(scope, node) {
@@ -229,8 +229,8 @@ async function upstreamSample(ctx, from, to) {
 function fallbackBridge(to, upstream, ctxTests, count) {
   const cases = [];
   if (upstream && upstream.sample !== null && upstream.sample !== undefined) {
-    const args = upstream.relation === 'args' ? upstream.sample : [upstream.sample, ...to.params.slice(1).map(() => '__MOCK__')];
-    cases.push({ title: `Real data from ${upstream.fromName}`, category: 'happy_path', args, expect: { type: 'handles' }, rationale: `Exactly what ${upstream.relation === 'args' ? `${upstream.fromName} passes to ${to.name}` : `${upstream.fromName} returns`}.` });
+    const args = upstream.relation === 'output' ? [upstream.sample, ...to.params.slice(1).map(() => '__MOCK__')] : upstream.sample;
+    cases.push({ title: upstream.relation === 'example' ? 'Example payload' : `Real data from ${upstream.fromName}`, category: 'happy_path', args, expect: { type: 'handles' }, rationale: upstream.relation === 'example' ? `A valid payload derived from the fields ${to.name} reads.` : `Exactly what ${upstream.relation === 'args' ? `${upstream.fromName} passes to ${to.name}` : `${upstream.fromName} returns`}.` });
   }
   for (const c of ctxTests.filter((t) => t.source === 'heuristic')) {
     if (cases.length >= count) break;
@@ -243,7 +243,7 @@ function fallbackBridge(to, upstream, ctxTests, count) {
  * Runs an AI inject node: capture the data flowing from `fromId` into `toId`, let the LLM write input
  * JSON for `toId` around it (or use `cases` supplied by the user), run `toId` and evaluate.
  */
-export async function aiInject(scope, { id, fromId, toId, instruction = '', count = 3, mode = 'isolated', cases }) {
+export async function aiInject(scope, { id, fromId, toId, instruction = '', description = '', count = 3, mode = 'isolated', cases }) {
   if (!/^ai-[\w-]+$/.test(String(id || ''))) throw new Error('Invalid AI node id');
   const ctx = await load(scope);
   requireGraph(ctx);
@@ -251,7 +251,13 @@ export async function aiInject(scope, { id, fromId, toId, instruction = '', coun
   if (!to) throw new Error('Connect the AI node to a target block first (drag from its right handle to a block).');
   const from = fromId ? ctx.graph.blocks.find((b) => b.id === fromId) : null;
   const n = Math.max(1, Math.min(6, Number(count) || 3));
-  const upstream = from ? await upstreamSample(ctx, from, to) : null;
+  let upstream = from ? await upstreamSample(ctx, from, to) : null;
+  if (!upstream || upstream.sample === null || upstream.sample === undefined) {
+    // No caller data: use an example payload derived from the node's own code (fields it reads, guards).
+    const happy = (ctx.st.tests[to.id] || []).find((c) => c.source === 'heuristic' && c.category === 'happy_path');
+    if (happy) upstream = { relation: 'example', sample: happy.args, fromName: 'example payload', source: `derived from the code of ${to.name}`, ...(upstream ? { note: `${upstream.fromName} produced no data` } : {}) };
+  }
+  let desc = String(description || ctx.st.aiNodes[id]?.description || '').slice(0, 500);
 
   let engine = 'custom';
   let warning = null;
@@ -265,9 +271,10 @@ export async function aiInject(scope, { id, fromId, toId, instruction = '', coun
   } else {
     if (llmConfigured()) {
       try {
-        const r = await llmBridge(to, { upstream, instruction, requirements: ctx.graph.requirements.map((x) => x.text), count: n });
+        const r = await llmBridge(to, { upstream, instruction, description: desc, requirements: ctx.graph.requirements.map((x) => x.text), count: n });
         list = r.cases;
         engine = r.provider;
+        if (!desc && r.description) desc = r.description;
         if (!list.length) warning = `${r.provider} returned no usable cases; used static analysis.`;
       } catch (e) {
         warning = `LLM failed (${e.message}); used static analysis.`;
@@ -294,7 +301,7 @@ export async function aiInject(scope, { id, fromId, toId, instruction = '', coun
         if (r.calls && r.calls.length) actual.calls = r.calls.slice(0, 6).map((x) => ({ to: short(x.target), args: x.args, mocked: !!x.stub }));
         return { id: c.id, title: c.title, args: c.args, expect: c.expect, actual, check: `${runs[c.id].status}: ${runs[c.id].message}` };
       });
-      analysis = await llmAnalyse(to, { items, requirements: reqs, upstream });
+      analysis = await llmAnalyse(to, { items, requirements: reqs, upstream, description: desc });
     } catch (e) {
       warning = [warning, `Output analysis failed (${e.message}).`].filter(Boolean).join(' ');
     }
@@ -310,6 +317,7 @@ export async function aiInject(scope, { id, fromId, toId, instruction = '', coun
     fromId: from ? from.id : null,
     toId: to.id,
     instruction,
+    description: desc,
     count: n,
     mode,
     result: {

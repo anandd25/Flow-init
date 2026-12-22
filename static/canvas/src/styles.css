@@ -151,6 +151,13 @@ select { height: 32px; border: 1px solid var(--border); border-radius: 6px; padd
 .cf-ai-route span { overflow: hidden; text-overflow: ellipsis; }
 .cf-ai-arrow { color: var(--ai); flex: none; }
 .cf-ai-instr { font-size: 11px; color: var(--text-2); font-style: italic; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-ai-out { background-image: linear-gradient(180deg, #F7F5FF, #fff 60%); }
+.cf-ai-handle-opt { opacity: .55; }
+.cf-flow { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; flex-wrap: wrap; }
+.cf-flow-ai { background: var(--ai-bg); color: var(--ai-d); border: 1px dashed #B9AEF0; border-radius: 4px; padding: 1px 7px; font-weight: 600; }
+.cf-flow-node { background: #E9F2FF; color: var(--blue-d); border-radius: 4px; padding: 1px 7px; font-family: var(--mono); font-weight: 700; }
+.cf-flow-arrow { color: var(--ai); }
+.cf-ta.cf-ta-text { font-family: inherit; font-size: 13px; line-height: 1.45; }
 .cf-ai-summary { font-size: 11px; color: var(--text-2); line-height: 1.35; max-height: 44px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; margin-bottom: 2px; }
 .cf-analysis { border: 1px solid #DFD8FD; background: #FAF8FF; border-radius: 8px; padding: 10px 12px; margin: 12px 0 4px; line-height: 1.5; }
 .cf-analysis.has-bugs { border-color: #FFC1BA; background: #FFF7F6; }

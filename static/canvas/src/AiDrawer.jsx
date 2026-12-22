@@ -8,10 +8,13 @@ export default function AiDrawer({ node, blocks, cases, runs, engine, busy, onCh
   const to = blocks.find((b) => b.id === node.toId);
   const result = node.result;
   const [instruction, setInstruction] = useState(node.instruction || '');
+  const [description, setDescription] = useState(node.description || '');
   const [jsonText, setJsonText] = useState('');
   const [jsonErr, setJsonErr] = useState(null);
 
   useEffect(() => setInstruction(node.instruction || ''), [node.id]);
+  // the AI writes the description on the first run; show it once it arrives
+  useEffect(() => setDescription(node.description || ''), [node.id, node.description]);
   useEffect(() => setJsonText(cases.length ? pretty(editable(cases)) : ''), [node.id, result?.at]);
 
   const relation = from && to ? (from.calls.includes(to.id) ? `the arguments ${from.name} passes to ${to.name}` : `the output of ${from.name}`) : null;
@@ -33,11 +36,15 @@ export default function AiDrawer({ node, blocks, cases, runs, engine, busy, onCh
     <aside className="cf-drawer cf-drawer-ai">
       <div className="cf-drawer-head">
         <div>
-          <span className="cf-ai-badge">✦ AI inject node</span>
-          <h3>
-            {from ? from.name : 'any input'} → {to ? to.name : '?'}
-          </h3>
-          <div className="muted">Gives input to the target, runs it, and analyses what it outputs.</div>
+          <span className="cf-ai-badge">✦ AI test</span>
+          <h3>{to ? to.name : 'pick a node to test'}</h3>
+          <div className="cf-flow">
+            <span className="cf-flow-ai">AI input</span>
+            <span className="cf-flow-arrow">→</span>
+            <span className="cf-flow-node">{to ? to.name : '?'}</span>
+            <span className="cf-flow-arrow">→</span>
+            <span className="cf-flow-ai">AI analyser</span>
+          </div>
         </div>
         <button className="btn btn-icon" onClick={onClose} aria-label="Close">
           ✕
@@ -46,23 +53,23 @@ export default function AiDrawer({ node, blocks, cases, runs, engine, busy, onCh
       <div className="cf-drawer-body">
         <div className="row">
           <label>
-            Takes data from
-            <select value={node.fromId || ''} onChange={(e) => onChange({ fromId: e.target.value || null })}>
-              <option value="">nothing (only the code)</option>
+            Node under test
+            <select value={node.toId || ''} onChange={(e) => onChange({ toId: e.target.value || null })}>
+              <option value="">choose a node…</option>
               {sorted.map((b) => (
-                <option key={b.id} value={b.id} disabled={b.id === node.toId}>
+                <option key={b.id} value={b.id} disabled={b.id === node.fromId}>
                   {b.name}
                 </option>
               ))}
             </select>
           </label>
           <label>
-            Feeds input into
-            <select value={node.toId || ''} onChange={(e) => onChange({ toId: e.target.value || null })}>
-              <option value="">choose a block…</option>
+            Sample payload from
+            <select value={node.fromId || ''} onChange={(e) => onChange({ fromId: e.target.value || null })}>
+              <option value="">the node's own code</option>
               {sorted.map((b) => (
-                <option key={b.id} value={b.id} disabled={b.id === node.fromId}>
-                  {b.name}
+                <option key={b.id} value={b.id} disabled={b.id === node.toId}>
+                  {b.name} (caller)
                 </option>
               ))}
             </select>
@@ -71,18 +78,27 @@ export default function AiDrawer({ node, blocks, cases, runs, engine, busy, onCh
         <p className="muted small">
           {relation ? (
             <>
-              Starting point: <b>{relation}</b>.
+              The AI shapes its inputs like <b>{relation}</b>.
             </>
           ) : to ? (
-            'No upstream block: inputs are written from the target code only.'
+            <>The AI shapes its inputs like the fields {to.name} reads in its code.</>
           ) : (
-            'Tip: drag from a block’s right handle into this node, and from this node’s right handle into the target.'
+            'Drag from this node’s right handle onto the node you want to test.'
           )}
         </p>
 
+        <div className="label">What {to ? to.name : 'the node'} does</div>
+        <textarea
+          className="cf-ta cf-ta-text"
+          rows={3}
+          value={description}
+          placeholder="Leave empty: the AI writes this from the code on the first run. Edit it to tell the AI what the function is supposed to do."
+          onChange={(e) => setDescription(e.target.value)}
+          onBlur={() => description !== (node.description || '') && onChange({ description })}
+        />
         <div className="label">What should the AI try? (optional)</div>
         <textarea
-          className="cf-ta"
+          className="cf-ta cf-ta-text"
           rows={2}
           value={instruction}
           placeholder="e.g. negative quantities, an expired coupon, a 10,000-item cart"
@@ -91,7 +107,7 @@ export default function AiDrawer({ node, blocks, cases, runs, engine, busy, onCh
         />
         <div className="row">
           <label>
-            Cases
+            Test cases
             <select value={node.count || 3} onChange={(e) => onChange({ count: Number(e.target.value) })}>
               {[1, 2, 3, 4, 5, 6].map((n) => (
                 <option key={n}>{n}</option>
@@ -99,17 +115,17 @@ export default function AiDrawer({ node, blocks, cases, runs, engine, busy, onCh
             </select>
           </label>
           <label>
-            Downstream of target
+            Calls made by {to ? to.name : 'the node'}
             <select value={node.mode || 'isolated'} onChange={(e) => onChange({ mode: e.target.value })}>
               <option value="isolated">mocked (isolated)</option>
               <option value="integrated">run for real (integrated)</option>
             </select>
           </label>
         </div>
-        <button className="btn btn-ai btn-block" disabled={busy || !to} onClick={() => onRun(instruction)}>
-          {busy ? 'Injecting, running & analysing…' : '✦ Inject, run & analyse'}
+        <button className="btn btn-ai btn-block" disabled={busy || !to} onClick={() => onRun(instruction, description)}>
+          {busy ? 'Generating, running & analysing…' : '✦ Generate tests, run & analyse'}
         </button>
-        <p className="muted small">Generator: {engine.label}</p>
+        <p className="muted small">LLM: {engine.label}</p>
 
         {result && (
           <>
@@ -117,7 +133,7 @@ export default function AiDrawer({ node, blocks, cases, runs, engine, busy, onCh
             {result.upstream && (
               <>
                 <div className="label">
-                  Data captured from {result.upstream.fromName}
+                  1 · Sample payload ({result.upstream.relation === 'example' ? 'from the code' : `from ${result.upstream.fromName}`})
                   <span className="muted"> · {result.upstream.source}</span>
                 </div>
                 {result.upstream.sample === null || result.upstream.sample === undefined ? (
@@ -133,7 +149,7 @@ export default function AiDrawer({ node, blocks, cases, runs, engine, busy, onCh
             {result.analysis && (
               <div className={`cf-analysis ${result.analysis.bugs ? 'has-bugs' : 'is-ok'}`}>
                 <div className="cf-analysis-head">
-                  <span>✦ Output analysis</span>
+                  <span>✦ AI analyser · output review</span>
                   <span className="cf-analysis-count">
                     {result.analysis.bugs ? `${result.analysis.bugs} bug${result.analysis.bugs > 1 ? 's' : ''}` : 'no bugs'}
                     {result.analysis.suspicious ? ` · ${result.analysis.suspicious} suspicious` : ''}
@@ -154,7 +170,7 @@ export default function AiDrawer({ node, blocks, cases, runs, engine, busy, onCh
               </div>
             )}
             <div className="label">
-              Cases · input → {to?.name} → output
+              2 · Inputs sent to {to?.name} and its outputs
               {Object.values(runs).some((r) => r.simulated) ? ' · simulated' : ''}
             </div>
             {cases.map((c) => {

@@ -191,7 +191,7 @@ export default function Drawer({ block, tests, runs, injection, engine, busy, ta
       {onAddAi && (
         <div className="cf-drawer-cta">
           <button className="btn btn-ai btn-sm" onClick={onAddAi}>
-            ✦ Add AI inject node in front of {block.name}
+            ✦ Test {block.name} with AI (AI → {block.name} → AI)
           </button>
         </div>
       )}

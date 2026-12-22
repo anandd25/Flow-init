@@ -190,32 +190,39 @@ export function normalizeCases(list, block, provider, max, prefix = 'l') {
  * AI inject node: builds input JSON for `block` (the node the AI node feeds) from the data that
  * really flows into it from the upstream node, plus an optional instruction from the user.
  */
-export async function llmBridge(block, { upstream, instruction, requirements, count = 3 }) {
+export async function llmBridge(block, { upstream, instruction, requirements, count = 3, description }) {
   const system =
-    'You are a senior QA engineer placed BETWEEN two steps of a workflow. You receive a sample of the data that flows into the target function ' +
-    '(either the exact arguments the upstream function passes to it, or the upstream function\'s output), the target\'s code, and an optional instruction. ' +
-    'Write test inputs for the target. Keep the same shape and field names as the sample so they are realistic, then vary values to probe the target: ' +
+    'You are a senior QA engineer testing ONE function (a node in a workflow). You receive its code, a sample payload showing the shape of its input ' +
+    '(the real arguments its caller passes, the caller\'s output, or an example derived from the code), an optional description of what the function is supposed to do, and an optional instruction. ' +
+    'First write "description": 1-2 plain sentences on what the function does and what payload it expects (if a description is given, keep it and only correct obvious errors). ' +
+    'Then write test inputs. Keep the same shape and field names as the sample payload so they are realistic, and vary values to probe the function: ' +
     'the realistic case, edge values, values that break business rules, and malformed data. If an instruction is given, follow it first. ' +
-    'Reply with JSON: {"cases":[{"title":string,"category":"happy_path|boundary|business_rule|malformed|security","args":[...],"expect":{"type":"accepts|rejects|handles|equals|subset","value":any},"rationale":string,"requirement":string|null}]}. ' +
+    'Reply with JSON: {"description":string,"cases":[{"title":string,"category":"happy_path|boundary|business_rule|malformed|security","args":[...],"expect":{"type":"accepts|rejects|handles|equals|subset","value":any},"rationale":string,"requirement":string|null}]}. ' +
     '"args" is the positional argument list for the target (do not include self/this). Use "__MOCK__" for response/next/callback parameters. ' +
     '"accepts" = must succeed, "rejects" = must raise/throw deliberately, return an error value or respond 4xx, "handles" = must not crash. ' +
     LANG_NOTE(block.lang);
   const user = JSON.stringify({
     target: { name: block.name, language: block.lang || 'javascript', file: block.file, parameters: block.params, ioContract: block.io, code: block.code },
-    upstream: upstream ? { from: upstream.fromName, relation: upstream.relation === 'args' ? `arguments ${upstream.fromName} passes to ${block.name}` : `output of ${upstream.fromName}`, sample: compact(upstream.sample) } : null,
+    samplePayload: upstream
+      ? {
+          source: upstream.relation === 'args' ? `arguments ${upstream.fromName} passes to ${block.name}` : upstream.relation === 'output' ? `output of ${upstream.fromName}` : 'example derived from the code',
+          sample: compact(upstream.sample)
+        }
+      : null,
+    description: description || null,
     instruction: instruction || null,
     requirements: (block.requirements || []).map((r) => r.text).concat(requirements || []).slice(0, 8),
     count
   });
-  const { json, provider } = await chatJSON(system, user, { maxTokens: 2200 });
-  return { cases: normalizeCases(json.cases || json.tests, block, provider, count, 'a'), provider };
+  const { json, provider } = await chatJSON(system, user, { maxTokens: 2400 });
+  return { cases: normalizeCases(json.cases || json.tests, block, provider, count, 'a'), provider, description: typeof json.description === 'string' ? json.description.slice(0, 500) : null };
 }
 
 /**
  * AI inject node, second half: after the target block ran, the LLM reviews every input/output pair
  * against the code and the requirements and says whether the behaviour is correct.
  */
-export async function llmAnalyse(block, { items, requirements, upstream }) {
+export async function llmAnalyse(block, { items, requirements, upstream, description }) {
   const system =
     'You are a senior engineer reviewing test results for ONE function. For each case you get the input that was injected, what the function actually did ' +
     '(returned value, HTTP response, error, and calls it made to other functions), and the automatic check result. ' +
@@ -225,6 +232,7 @@ export async function llmAnalyse(block, { items, requirements, upstream }) {
     'Reply with JSON: {"summary":string (2-3 sentences, plain language),"cases":[{"id":string,"verdict":"correct|bug|suspicious|bad_test","explanation":string (one sentence, name the field and value)}],"fixes":[string (concrete code change, max 3)]}.';
   const user = JSON.stringify({
     function: { name: block.name, language: block.lang || 'javascript', file: block.file, code: block.code },
+    supposedTo: description || null,
     requirements: (block.requirements || []).map((r) => r.text).concat(requirements || []).slice(0, 8),
     upstream: upstream ? { from: upstream.fromName, relation: upstream.relation } : null,
     cases: items.map((i) => ({ id: i.id, title: i.title, input: compact(i.args), expected: i.expect, actual: compact(i.actual), check: i.check }))

@@ -2,15 +2,18 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ReactFlow, Background, Controls, MiniMap, MarkerType, useNodesState } from '@xyflow/react';
 import BlockNode from './BlockNode.jsx';
 import FileNode from './FileNode.jsx';
-import AiNode from './AiNode.jsx';
+import { AiInNode, AiOutNode } from './AiNode.jsx';
 import Drawer from './Drawer.jsx';
 import AiDrawer from './AiDrawer.jsx';
 import { call, getContext } from './api.js';
-import { layoutByFile, NODE_W } from './layout.js';
+import { layoutByFile, NODE_W, FILE_W } from './layout.js';
 import { LANG, blockStats, short, touchedFromRun } from './utils.js';
 
-const nodeTypes = { block: BlockNode, file: FileNode, ai: AiNode };
+const nodeTypes = { block: BlockNode, file: FileNode, ai: AiInNode, aiout: AiOutNode };
+// One AI test = an input node `ai-x` (left of the node under test) and an analyser node `ai-x--out` (right of it).
 const isAi = (id) => String(id || '').startsWith('ai-');
+const isOut = (id) => String(id || '').endsWith('--out');
+const baseAi = (id) => String(id || '').replace(/--out$/, '');
 const isFile = (id) => String(id || '').startsWith('file:');
 const newAiId = () => `ai-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const AI_W = 230;
@@ -133,7 +136,8 @@ export default function App() {
       setAiBusy(id);
       setError(null);
       const instruction = opts.instruction ?? a.instruction ?? '';
-      callQ('aiInject', { id, fromId: a.fromId, toId: a.toId, instruction, count: a.count || 3, mode: a.mode || 'isolated', cases: opts.cases })
+      const description = opts.description ?? a.description ?? '';
+      callQ('aiInject', { id, fromId: a.fromId, toId: a.toId, instruction, description, count: a.count || 3, mode: a.mode || 'isolated', cases: opts.cases })
         .then((r) => {
           setState((s) => ({
             ...s,
@@ -187,17 +191,23 @@ export default function App() {
       });
     }
     for (const a of Object.values(aiNodes)) {
-      out.push({
-        id: a.id,
-        type: 'ai',
-        position: { x: a.x ?? 0, y: a.y ?? 0 },
-        zIndex: 20,
-        deletable: false,
-        data: { node: a, fromName: blockName(a.fromId), toName: blockName(a.toId), stats: aiStats(a, runs), busy: aiBusy === a.id, selected: selected === a.id, onRun: onAiRun }
-      });
+      const stats = aiStats(a, runs);
+      const common = { node: a, fromName: blockName(a.fromId), toName: blockName(a.toId), stats, busy: aiBusy === a.id, selected: selected === a.id };
+      out.push({ id: a.id, type: 'ai', position: { x: a.x ?? 0, y: a.y ?? 0 }, zIndex: 20, deletable: false, data: { ...common, count: a.result?.caseIds?.length || 0, onRun: onAiRun } });
+      if (a.toId) {
+        // default spot for the analyser: right of the tested node's file card
+        let ox = a.ox;
+        let oy = a.oy;
+        if (ox === undefined && layout.child[a.toId]) {
+          const g = layout.groups.find((x) => x.id === `file:${fileOf.get(a.toId)}`);
+          ox = g.x + FILE_W + 35;
+          oy = g.y + layout.child[a.toId].y;
+        }
+        out.push({ id: `${a.id}--out`, type: 'aiout', position: { x: ox ?? (a.x ?? 0) + 560, y: oy ?? a.y ?? 0 }, zIndex: 20, deletable: false, connectable: true, data: common });
+      }
     }
     return out;
-  }, [graph, layout, tests, runs, touched, selected, aiNodes, aiBusy, hiddenFiles, blockName, onAiRun]);
+  }, [graph, layout, fileOf, tests, runs, touched, selected, aiNodes, aiBusy, hiddenFiles, blockName, onAiRun]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   useEffect(() => {
@@ -238,8 +248,12 @@ export default function App() {
     for (const a of Object.values(aiNodes)) {
       const style = { stroke: PURPLE, strokeWidth: 2, strokeDasharray: '6 4' };
       const marker = { type: MarkerType.ArrowClosed, color: PURPLE };
-      if (a.fromId) out.push({ id: `aiin:${a.id}`, source: a.fromId, target: a.id, zIndex: 21, animated: aiBusy === a.id, hidden: hiddenId(a.fromId), style, markerEnd: marker });
-      if (a.toId) out.push({ id: `aiout:${a.id}`, source: a.id, target: a.toId, zIndex: 21, animated: aiBusy === a.id, hidden: hiddenId(a.toId), style, markerEnd: marker });
+      if (a.fromId) out.push({ id: `aiin:${a.id}`, source: a.fromId, target: a.id, zIndex: 21, hidden: hiddenId(a.fromId), style: { ...style, opacity: 0.55 }, markerEnd: marker, label: 'sample data', labelStyle: { fontSize: 10, fill: PURPLE }, labelBgStyle: { fill: '#F3F0FF' } });
+      if (a.toId) {
+        const hid = hiddenId(a.toId);
+        out.push({ id: `aiout:${a.id}`, source: a.id, target: a.toId, zIndex: 21, animated: aiBusy === a.id, hidden: hid, style, markerEnd: marker, label: 'input', labelStyle: { fontSize: 10, fill: PURPLE }, labelBgStyle: { fill: '#F3F0FF' } });
+        out.push({ id: `aiana:${a.id}`, source: a.toId, target: `${a.id}--out`, zIndex: 21, animated: aiBusy === a.id, hidden: hid, style, markerEnd: marker, label: 'output', labelStyle: { fontSize: 10, fill: PURPLE }, labelBgStyle: { fill: '#F3F0FF' } });
+      }
     }
     return out;
   }, [graph, touched, aiNodes, aiBusy, hiddenId]);
@@ -349,44 +363,61 @@ export default function App() {
     return { x: p.x - AI_W / 2, y: p.y - 50 };
   };
 
-  const addAiInFront = (targetId) => {
-    const t = absPos(targetId);
-    const callers = graph.edges.filter((e) => e.to === targetId).map((e) => e.from);
-    // place it just below the caller's file card (columns are narrower than an AI node)
-    const callerNode = callers[0] ? nodes.find((n) => n.id === callers[0]) : null;
-    const card = callerNode ? nodes.find((n) => n.id === callerNode.parentId) : null;
-    const cardH = card ? card.measured?.height || parseFloat(card.style?.height) || 0 : 0;
-    const pos = card ? { x: card.position.x + 10, y: card.position.y + cardH + 30 } : t ? { x: t.x - AI_W - 60, y: t.y + 150 } : viewCenter();
-    addAi({ toId: targetId, fromId: callers[0] || null, ...pos });
-    setToast(callers[0] ? `AI node added between ${short(callers[0])} and ${short(targetId)}. Press ▶ Run.` : `AI node added in front of ${short(targetId)}. Drag from any block into it to use that block's data.`);
+  /** Positions for an AI test around node A: input node left of A's file card, analyser right of it. */
+  const placeAround = (targetId) => {
+    const n = nodes.find((x) => x.id === targetId);
+    const card = n ? nodes.find((x) => x.id === n.parentId) : null;
+    if (!n || !card) return viewCenter();
+    const y = card.position.y + n.position.y;
+    return { x: Math.round(card.position.x - AI_W - 35), y: Math.round(y), ox: Math.round(card.position.x + FILE_W + 35), oy: Math.round(y) };
+  };
+
+  // AI → A → AI: an input node feeding A and an analyser node reading A's output
+  const addAiTest = (targetId, fromId = null) => {
+    addAi({ toId: targetId, fromId, ...placeAround(targetId) });
+    setToast(`AI test added around ${short(targetId)}: AI input → ${short(targetId)} → AI analyser. Press ▶ Run.`);
   };
 
   const addAiButton = () => {
-    if (block) return addAiInFront(block.id);
+    if (block) return addAiTest(block.id);
     addAi(viewCenter());
-    setToast('AI node added. Drag from a block’s right handle into it, then from its right handle onto the block that should receive the input.');
+    setToast('AI input node added. Drag from its right handle onto the node you want to test; the analyser appears on the other side.');
   };
 
   const onEdgeClick = (_, edge) => {
-    if (edge.id.startsWith('aiin:') || edge.id.startsWith('aiout:')) return setSelected(edge.id.split(':')[1]);
-    const a = absPos(edge.source);
-    const b = absPos(edge.target);
-    const pos = a && b ? { x: (a.x + b.x + NODE_W) / 2 - AI_W / 2, y: (a.y + b.y) / 2 - 60 } : viewCenter();
-    addAi({ fromId: edge.source, toId: edge.target, ...pos });
-    setToast(`AI node inserted between ${short(edge.source)} and ${short(edge.target)}. Add an instruction or press Generate & run.`);
+    const m = edge.id.match(/^ai(?:in|out|ana):(.+)$/);
+    if (m) return setSelected(m[1]);
+    // clicking a call arrow A→B tests B, using the data A really passes as the sample payload
+    addAiTest(edge.target, edge.source);
   };
 
-  const validConn = useCallback((c) => c.source !== c.target && ((isAi(c.target) && !isAi(c.source) && !isFile(c.source)) || (isAi(c.source) && !isAi(c.target) && !isFile(c.target))), []);
+  const validConn = useCallback(
+    (c) =>
+      c.source !== c.target &&
+      !isOut(c.source) &&
+      !isFile(c.source) &&
+      !isFile(c.target) &&
+      ((isAi(c.target) && !isAi(c.source)) || (isAi(c.source) && !isAi(c.target))),
+    []
+  );
 
   const onConnect = ({ source, target }) => {
+    if (isOut(target)) {
+      // block → analyser: analyse that block's output
+      const id = baseAi(target);
+      updateAi(id, { toId: source });
+      return setToast(`AI test now covers ${short(source)}.`);
+    }
     if (isAi(target) && !isAi(source)) {
-      if (aiRef.current[target]?.toId === source) return setToast('A block cannot feed an AI node that feeds the same block.');
+      if (aiRef.current[target]?.toId === source) return setToast('Pick a caller of the tested node, not the node itself.');
       updateAi(target, { fromId: source });
-      setToast(`AI node now takes data from ${short(source)}.`);
-    } else if (isAi(source) && !isAi(target)) {
-      if (aiRef.current[source]?.fromId === target) return setToast('Pick a different block than the one the AI node takes data from.');
-      updateAi(source, { toId: target });
-      setToast(`AI node now feeds ${short(target)}. Press ▶ Run.`);
+      return setToast(`AI input will use the real data ${short(source)} passes as its sample payload.`);
+    }
+    if (isAi(source) && !isAi(target)) {
+      if (aiRef.current[source]?.fromId === target) return setToast('Pick a different node than the one used for sample data.');
+      const p = placeAround(target);
+      updateAi(source, { toId: target, ox: p.ox, oy: p.oy });
+      setToast(`AI test now runs ${short(target)}: AI input → ${short(target)} → AI analyser. Press ▶ Run.`);
     }
   };
 
@@ -431,7 +462,7 @@ export default function App() {
         {graph && (
           <div className="cf-actions-bar">
             <button className="btn btn-ai" onClick={addAiButton} title={block ? `Add an AI inject node in front of ${block.name}` : 'Add an AI inject node'}>
-              ✦ AI inject node
+              ✦ AI test node
             </button>
             <button className="btn" disabled={!!busy} onClick={runAll}>
               {busy === 'runAll' ? 'Running…' : '▶ Run all'}
@@ -590,10 +621,10 @@ export default function App() {
                     <b>Click</b> a node to inspect and test it.
                   </div>
                   <div>
-                    <b>Click an arrow</b> to insert an AI inject node there.
+                    <b>✦ Test with AI</b> adds AI input → node → AI analyser.
                   </div>
                   <div>
-                    <b>Drag</b> from a node’s right dot into an AI node, and from the AI node to its target.
+                    <b>Click an arrow</b> to test its target with the real data the caller passes.
                   </div>
                 </div>
               </aside>
@@ -623,10 +654,15 @@ export default function App() {
                     setPrefill(null);
                     setPrefillKey((k) => k + 1);
                   }
-                  if (n.type === 'ai') return setSelected(n.id);
+                  if (n.type === 'ai' || n.type === 'aiout') return setSelected(baseAi(n.id));
                   openBlock(n.id, selected === n.id ? tab : 'overview');
                 }}
-                onNodeDragStop={(_, n) => isAi(n.id) && updateAi(n.id, { x: Math.round(n.position.x), y: Math.round(n.position.y) })}
+                onNodeDragStop={(_, n) => {
+                  if (!isAi(n.id)) return;
+                  const p = { x: Math.round(n.position.x), y: Math.round(n.position.y) };
+                  if (isOut(n.id)) updateAi(baseAi(n.id), { ox: p.x, oy: p.y });
+                  else updateAi(n.id, p);
+                }}
                 onEdgeClick={onEdgeClick}
                 onPaneClick={() => setSelected(null)}
                 proOptions={{ hideAttribution: true }}
@@ -661,7 +697,7 @@ export default function App() {
                 onRun={runBlock}
                 onInject={inject}
                 onUse={useCase}
-                onAddAi={() => addAiInFront(block.id)}
+                onAddAi={() => addAiTest(block.id)}
               />
             )}
             {aiSel && (
@@ -674,9 +710,9 @@ export default function App() {
                 engine={state.engine}
                 busy={aiBusy === aiSel.id}
                 onChange={(patch) => updateAi(aiSel.id, patch)}
-                onRun={(instruction) => {
-                  if (instruction !== (aiSel.instruction || '')) updateAi(aiSel.id, { instruction });
-                  runAi(aiSel.id, { instruction });
+                onRun={(instruction, description) => {
+                  if (instruction !== (aiSel.instruction || '') || description !== (aiSel.description || '')) updateAi(aiSel.id, { instruction, description });
+                  runAi(aiSel.id, { instruction, description });
                 }}
                 onRunEdited={(cases) => runAi(aiSel.id, { cases })}
                 onDelete={() => deleteAi(aiSel.id)}

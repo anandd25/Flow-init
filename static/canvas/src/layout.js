@@ -6,7 +6,7 @@ export const NODE_H = 112;
 const GAP = 14;
 const HEAD = 44;
 const PAD = 14;
-const COL_GAP = 140;
+const COL_GAP = 300; // wide enough for an AI node on each side of a file card
 const ROW_GAP = 36;
 export const FILE_W = NODE_W + PAD * 2;
 
