@@ -15,7 +15,8 @@ modules:
   rovo:agent:
     - key: contextflow-test-architect
       name: Flow-init Test Architect
-      description: Maps a repository to blocks, generates test cases for each block and injects them into the workflow.
+      description: Maps a repository to blocks, generates test cases for each block
+        and injects them into the workflow.
       prompt: resource:agent-resource;prompts/test-architect.txt
       conversationStarters:
         - Map the demo checkout repo and show me which blocks fail
@@ -44,45 +45,50 @@ modules:
       name: Inject AI input between blocks
       function: act-bridge
       actionVerb: TRIGGER
-      description: >
-        Places an AI inject node between two blocks. It captures the real data the first block passes to (or returns
-        for) the second block, has the LLM write test inputs for the second block in the same shape, runs them and
-        reports pass or fail.
+      description: >-
+        AI test for one block: writes test inputs from the block's code (or the real
+        data a caller block passes to it), runs the block, and has the LLM analyse
+        each output for bugs.
       inputs:
         fromBlock:
           title: From block
           type: string
           required: false
-          description: Name of the upstream block whose data is used as the starting point, for example checkoutHandler.
+          description: Name of the upstream block whose data is used as the starting
+            point, for example checkoutHandler.
         toBlock:
           title: To block
           type: string
           required: true
-          description: Name of the block that receives the injected input, for example validateOrder.
+          description: Name of the block that receives the injected input, for example
+            validateOrder.
         instruction:
           title: Instruction
           type: string
           required: false
-          description: What to try, for example "negative quantities" or "an expired coupon".
+          description: What to try, for example "negative quantities" or "an expired
+            coupon".
         mode:
           title: Mode
           type: string
           required: false
-          description: isolated (downstream mocked) or integrated (downstream blocks run for real).
+          description: isolated (downstream mocked) or integrated (downstream blocks run
+            for real).
     - key: ingest-repo-to-blocks
       name: Map repository to blocks
       function: act-ingest
       actionVerb: CREATE
-      description: >
-        Reads a public GitHub repository in any common language (JavaScript, TypeScript, Python, Go, Java, Kotlin,
-        C#, Ruby, PHP, Rust and more) or a built-in demo checkout service, extracts its functions and call graph and
-        shows them as connected blocks on the Flow-init canvas. Test cases are generated for every block.
+      description: >-
+        Maps a public GitHub repo (JS, TS, Python, Go, Java, C#, Ruby, PHP, Rust and
+        more) or the built-in demo into connected function blocks on the Flow-init
+        canvas and generates test cases for each block.
       inputs:
         repoUrl:
           title: Repository URL
           type: string
           required: false
-          description: GitHub URL such as https://github.com/owner/repo. Leave empty to use the demo repository.
+          description: GitHub URL such as https://github.com/owner/repo. Leave empty to
+            use the demo repository.
         branch:
           title: Branch
           type: string
@@ -103,21 +109,25 @@ modules:
       function: act-summary
       actionVerb: GET
       description: >
-        Returns every block on the canvas with its number of generated tests, passed and failed tests, the failure
-        reasons, and the requirements that have no generated test yet.
+        Returns every block on the canvas with its number of generated tests,
+        passed and failed tests, the failure reasons, and the requirements that
+        have no generated test yet.
       inputs:
         detail:
           title: Detail
           type: string
           required: false
-          description: Optional free text, ignored. The summary always covers the whole canvas.
+          description: Optional free text, ignored. The summary always covers the whole
+            canvas.
     - key: generate-block-tests
       name: Generate block tests
       function: act-generate
       actionVerb: UPDATE
       description: >
-        Generates test cases (happy path, boundary, business rule, malformed input, security) for one block, grounded
-        in the Jira requirements. Uses Groq (falling back to Gemini) when configured, otherwise static analysis.
+        Generates test cases (happy path, boundary, business rule, malformed
+        input, security) for one block, grounded in the Jira requirements. Uses
+        Groq (falling back to Gemini) when configured, otherwise static
+        analysis.
       inputs:
         block:
           title: Block name
@@ -128,10 +138,10 @@ modules:
       name: Run block tests
       function: act-run
       actionVerb: TRIGGER
-      description: >
-        Runs the test cases of one block and reports pass or fail. JavaScript/TypeScript blocks run in a sandbox;
-        other languages are simulated by an LLM and marked as simulated. When injectArgsJson is given, runs that
-        single payload through the block instead and returns the output and downstream calls.
+      description: >-
+        Runs one block's test cases and reports pass/fail (non-JS runs are LLM-simulated).
+        With injectArgsJson, runs that payload instead and returns the output and
+        downstream calls.
       inputs:
         block:
           title: Block name
@@ -142,17 +152,20 @@ modules:
           title: Mode
           type: string
           required: false
-          description: isolated (downstream blocks mocked) or integrated (downstream blocks run for real).
+          description: isolated (downstream blocks mocked) or integrated (downstream
+            blocks run for real).
         injectArgsJson:
           title: Injected arguments
           type: string
           required: false
-          description: 'JSON array of positional arguments to inject into the block, for example [{"items":[{"price":5,"quantity":-1}]}].'
+          description: 'JSON array of positional arguments to inject into the block, for
+            example [{"items":[{"price":5,"quantity":-1}]}].'
     - key: sync-test-report
       name: Post test report to Jira
       function: act-report
       actionVerb: CREATE
-      description: Posts a block-by-block test report as a comment on the current Jira issue.
+      description: Posts a block-by-block test report as a comment on the current Jira
+        issue.
       inputs:
         note:
           title: Note
@@ -187,17 +200,19 @@ permissions:
   external:
     fetch:
       backend:
-        - api.github.com
-        - raw.githubusercontent.com
-        - api.groq.com
-        - generativelanguage.googleapis.com
+        - address: https://api.github.com
+        - address: https://raw.githubusercontent.com
+        - address: https://api.groq.com
+        - address: https://generativelanguage.googleapis.com
 app:
   runtime:
     name: nodejs22.x
+  id: ari:cloud:ecosystem::app/03e43af2-6048-44ff-8256-1e4050eb25d2
+
 # Atlassian will require app.rovo metadata (tag, description, keywords) for rovo:mcp apps from 2027-01-05.
 # The Forge CLI schema installed at build time (v14.2.0) rejects it, so it is not set yet. After upgrading
 # the CLI, add:
 #   rovo:
-#     tag: ctxflow
-#     description: Map a repo to blocks and inject AI test cases into any block.
+#     tag: flowinit
+#     description: Map a repo to function blocks and test each one with AI.
 #     keywords: [testing, canvas, qa]
