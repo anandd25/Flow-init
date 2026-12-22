@@ -2,13 +2,14 @@ import { buildGraph } from './graph.js';
 import { heuristicTests, mapRequirements, evaluate, closestRequirement } from './testgen.js';
 import { runBlock } from './sandbox.js';
 import { fetchRepoFiles } from './github.js';
-import { llmConfigured, llmLabel, llmTests, llmSimulate } from './llm.js';
+import { llmConfigured, llmLabel, llmTests, llmSimulate, llmBridge } from './llm.js';
 import { getIssueRequirements, addIssueComment, textPara, bullets } from './jira.js';
 import { getBlob, putBlob, scopeId } from './store.js';
 import { DEMO_REPO, DEMO_REQUIREMENTS } from '../demo/checkoutRepo.js';
 import { DEMO_PY_REPO } from '../demo/checkoutRepoPy.js';
 
 const MAX_RUN_MS = 17000;
+const MAX_BLOCKS = 36;
 
 const clip = (v, n = 1500) => {
   const s = JSON.stringify(v);
@@ -117,7 +118,9 @@ async function execCases(ctx, block, cases, modeOverride) {
 async function load(scope) {
   const id = scopeId(scope);
   const [graph, engine, st] = await Promise.all([getBlob(`g:${id}`), getBlob(`e:${id}`), getBlob(`s:${id}`)]);
-  return { graph, engine, st: st || { tests: {}, runs: {}, injections: {} } };
+  const state = st || { tests: {}, runs: {}, injections: {} };
+  state.aiNodes = state.aiNodes || {};
+  return { graph, engine, st: state };
 }
 
 const saveState = (scope, st) => putBlob(`s:${scopeId(scope)}`, st);
@@ -128,7 +131,7 @@ export function engineInfo() {
 
 export async function getState(scope) {
   const { graph, st } = await load(scope);
-  return { scope, graph, tests: st.tests, runs: st.runs, injections: st.injections || {}, engine: engineInfo() };
+  return { scope, graph, tests: st.tests, runs: st.runs, injections: st.injections || {}, aiNodes: st.aiNodes, engine: engineInfo() };
 }
 
 export async function ingest(scope, { repoUrl, branch, demo }, issueKey) {
@@ -143,7 +146,7 @@ export async function ingest(scope, { repoUrl, branch, demo }, issueKey) {
     files = r.files;
     meta = { source: 'github', name: `${r.owner}/${r.repo}`, repoUrl, branch: r.branch, scannedFiles: r.candidates };
   }
-  const built = buildGraph(files);
+  const built = buildGraph(files, { maxBlocks: MAX_BLOCKS });
   if (!built.blocks.length) {
     const skipped = built.parseErrors.length ? ` ${built.parseErrors.length} file(s) could not be parsed (decorators and some experimental syntax are not supported yet).` : '';
     throw new Error(`No functions could be extracted from this repository.${skipped}`);
@@ -165,9 +168,140 @@ export async function ingest(scope, { repoUrl, branch, demo }, issueKey) {
   const { fnMeta, fileMeta, ...pub } = built;
   const graph = { ...pub, meta: { ...meta, builtAt: new Date().toISOString(), issueKey: issueKey || null, issueSummary }, requirements: reqMap };
   const id = scopeId(scope);
-  const st = { tests, runs: {}, injections: {} };
+  const st = { tests, runs: {}, injections: {}, aiNodes: {} };
   await Promise.all([putBlob(`g:${id}`, graph), putBlob(`e:${id}`, { fnMeta, fileMeta }), putBlob(`s:${id}`, st)]);
-  return { scope, graph, tests, runs: {}, injections: {}, engine: engineInfo() };
+  return { scope, graph, tests, runs: {}, injections: {}, aiNodes: {}, engine: engineInfo() };
+}
+
+// ---------------------------------------------------------------- AI inject nodes
+
+const AI_FIELDS = ['id', 'x', 'y', 'fromId', 'toId', 'instruction', 'count', 'mode'];
+const pickAi = (n) => Object.fromEntries(AI_FIELDS.filter((k) => n[k] !== undefined).map((k) => [k, n[k]]));
+
+export async function saveAiNode(scope, node) {
+  if (!node || !/^ai-[\w-]+$/.test(String(node.id || ''))) throw new Error('Invalid AI node id');
+  const ctx = await load(scope);
+  requireGraph(ctx);
+  const prev = ctx.st.aiNodes[node.id] || {};
+  ctx.st.aiNodes[node.id] = { ...prev, ...pickAi(node) };
+  await saveState(scope, ctx.st);
+  return ctx.st.aiNodes[node.id];
+}
+
+export async function deleteAiNode(scope, id) {
+  const ctx = await load(scope);
+  delete ctx.st.aiNodes[id];
+  await saveState(scope, ctx.st);
+  return { deleted: id };
+}
+
+const valueOf = (run) => (run && run.res ? run.res.body : run ? run.value : undefined);
+
+/**
+ * The data that flows from `from` into `to`. If `from` calls `to`, that is the argument list of the
+ * call (recorded from a run of `from` where `to` is mocked); otherwise it is `from`'s output.
+ */
+async function upstreamSample(ctx, from, to) {
+  const calls = from.calls.includes(to.id);
+  const extract = (run, source) => {
+    if (!run || run.outcome === 'unrunnable') return null;
+    if (calls) {
+      const c = (run.calls || []).find((x) => resolveTarget(ctx.graph, from, x.target) === to.id);
+      return c && Array.isArray(c.args) ? { relation: 'args', sample: c.args, source } : null;
+    }
+    return run.outcome === 'returned' ? { relation: 'output', sample: valueOf(run), source } : null;
+  };
+  const recorded = [ctx.st.injections?.[from.id]?.run, ...Object.values(ctx.st.runs[from.id] || {}).filter((r) => r.status === 'passed').map((r) => r.run)];
+  for (const r of recorded) {
+    const hit = extract(r, 'recorded run');
+    if (hit) return { ...hit, fromName: from.name };
+  }
+  const cases = ctx.st.tests[from.id] || [];
+  const happy = cases.find((c) => c.category === 'happy_path' && (c.mode || 'isolated') === 'isolated') || cases[0];
+  if (!happy) return null;
+  const run = (await executeItems(ctx.engine, from, [{ id: 'up', args: happy.args, mode: 'isolated', mocks: happy.mocks || {} }])).get('up');
+  const hit = extract(run, `fresh run of ${from.name} (${happy.title})`);
+  return hit ? { ...hit, fromName: from.name, run: slimRun(run) } : { relation: calls ? 'args' : 'output', sample: null, fromName: from.name, source: 'none', run: run ? slimRun(run) : null };
+}
+
+/** Builds cases without an LLM: the real upstream data first, then the block's own static cases. */
+function fallbackBridge(to, upstream, ctxTests, count) {
+  const cases = [];
+  if (upstream && upstream.sample !== null && upstream.sample !== undefined) {
+    const args = upstream.relation === 'args' ? upstream.sample : [upstream.sample, ...to.params.slice(1).map(() => '__MOCK__')];
+    cases.push({ title: `Real data from ${upstream.fromName}`, category: 'happy_path', args, expect: { type: 'handles' }, rationale: `Exactly what ${upstream.relation === 'args' ? `${upstream.fromName} passes to ${to.name}` : `${upstream.fromName} returns`}.` });
+  }
+  for (const c of ctxTests.filter((t) => t.source === 'heuristic')) {
+    if (cases.length >= count) break;
+    cases.push({ title: c.title, category: c.category, args: c.args, expect: c.expect, rationale: c.rationale, requirement: c.requirement });
+  }
+  return cases.map((c, i) => ({ ...c, id: `a${Date.now().toString(36)}${i}`, source: 'heuristic', mocks: {} }));
+}
+
+/**
+ * Runs an AI inject node: capture the data flowing from `fromId` into `toId`, let the LLM write input
+ * JSON for `toId` around it (or use `cases` supplied by the user), run `toId` and evaluate.
+ */
+export async function aiInject(scope, { id, fromId, toId, instruction = '', count = 3, mode = 'isolated', cases }) {
+  if (!/^ai-[\w-]+$/.test(String(id || ''))) throw new Error('Invalid AI node id');
+  const ctx = await load(scope);
+  requireGraph(ctx);
+  const to = ctx.graph.blocks.find((b) => b.id === toId);
+  if (!to) throw new Error('Connect the AI node to a target block first (drag from its right handle to a block).');
+  const from = fromId ? ctx.graph.blocks.find((b) => b.id === fromId) : null;
+  const n = Math.max(1, Math.min(6, Number(count) || 3));
+  const upstream = from ? await upstreamSample(ctx, from, to) : null;
+
+  let engine = 'custom';
+  let warning = null;
+  let list;
+  if (Array.isArray(cases)) {
+    list = cases
+      .filter((c) => c && Array.isArray(c.args))
+      .slice(0, 10)
+      .map((c, i) => ({ id: `c${Date.now().toString(36)}${i}`, source: 'custom', title: String(c.title || `Edited case ${i + 1}`).slice(0, 120), category: c.category || 'boundary', args: c.args, expect: { type: ['accepts', 'rejects', 'handles', 'equals', 'subset'].includes(c.expect?.type) ? c.expect.type : 'handles', value: c.expect?.value }, rationale: c.rationale || 'Edited in the AI node.', requirement: c.requirement, mocks: c.mocks || {} }));
+    if (!list.length) throw new Error('Each case needs an "args" array.');
+  } else {
+    if (llmConfigured()) {
+      try {
+        const r = await llmBridge(to, { upstream, instruction, requirements: ctx.graph.requirements.map((x) => x.text), count: n });
+        list = r.cases;
+        engine = r.provider;
+        if (!list.length) warning = `${r.provider} returned no usable cases; used static analysis.`;
+      } catch (e) {
+        warning = `LLM failed (${e.message}); used static analysis.`;
+      }
+    }
+    if (!list || !list.length) {
+      list = fallbackBridge(to, upstream, ctx.st.tests[to.id] || [], n);
+      engine = 'static analysis';
+    }
+  }
+  const reqs = ctx.graph.requirements.map((x) => x.text);
+  list = list.map((c) => ({ ...c, aiNode: id, requirement: c.requirement ? closestRequirement(c.requirement, reqs) : undefined, mode }));
+
+  const runs = await execCases(ctx, to, list, mode);
+  ctx.st.tests[to.id] = [...(ctx.st.tests[to.id] || []).filter((c) => c.aiNode !== id), ...list];
+  ctx.st.runs[to.id] = { ...(ctx.st.runs[to.id] || {}), ...runs };
+  const prev = ctx.st.aiNodes[id] || {};
+  ctx.st.aiNodes[id] = {
+    ...prev,
+    id,
+    fromId: from ? from.id : null,
+    toId: to.id,
+    instruction,
+    count: n,
+    mode,
+    result: { at: Date.now(), engine, warning, upstream, caseIds: list.map((c) => c.id) }
+  };
+  await saveState(scope, ctx.st);
+  const touched = new Set([to.id]);
+  if (from) touched.add(from.id);
+  for (const r of Object.values(runs)) for (const c of r.run.calls || []) {
+    const t = resolveTarget(ctx.graph, to, c.target);
+    if (t) touched.add(t);
+  }
+  return { node: ctx.st.aiNodes[id], blockId: to.id, tests: ctx.st.tests[to.id], runs: ctx.st.runs[to.id], touched: [...touched], engine, warning };
 }
 
 /** Maps a recorded call target (a block id from the sandbox, or a plain name from the LLM) to a block id. */
@@ -326,7 +460,7 @@ export async function syncReport(scope, issueKey) {
     version: 1,
     type: 'doc',
     content: [
-      { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: `ContextFlow block test report: ${s.repo}` }] },
+      { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: `Flow-init block test report: ${s.repo}` }] },
       textPara(`${s.totals.passed} of ${s.totals.tests} generated test cases passed, ${s.totals.failed} failed.`),
       bullets(lines),
       ...(failures.length ? [textPara('Failures', [{ type: 'strong' }]), bullets(failures.slice(0, 15))] : []),

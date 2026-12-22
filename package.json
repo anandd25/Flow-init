@@ -1,5 +1,5 @@
 {
-  "name": "contextflow-canvas",
+  "name": "flow-init",
   "version": "1.0.0",
   "private": true,
   "description": "Forge app: map a GitHub repo in any common language to a block canvas and inject AI-generated test cases between blocks (free-tier Groq, Gemini fallback).",

@@ -16,7 +16,7 @@ class ErrorBoundary extends React.Component {
     if (this.state.error) {
       return (
         <div style={{ padding: 16, fontFamily: 'sans-serif' }}>
-          <h3>ContextFlow failed to render</h3>
+          <h3>Flow-init failed to render</h3>
           <pre style={{ whiteSpace: 'pre-wrap', color: '#AE2E24' }}>{String(this.state.error && (this.state.error.stack || this.state.error))}</pre>
         </div>
       );

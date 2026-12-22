@@ -159,11 +159,16 @@ export async function llmTests(block, requirements, { max = 8 } = {}) {
     maxTests: max
   });
   const { json, provider } = await chatJSON(system, user, { maxTokens: 2000 });
+  return { cases: normalizeCases(json.tests, block, provider, max, 'l'), provider };
+}
+
+/** Validates LLM-written cases and converts them to the internal test-case shape. */
+export function normalizeCases(list, block, provider, max, prefix = 'l') {
   const out = [];
-  for (const t of json.tests || []) {
+  for (const t of Array.isArray(list) ? list : []) {
     if (!t || !Array.isArray(t.args) || !t.expect || !EXPECTS.has(t.expect.type)) continue;
     out.push({
-      id: 'l' + Math.abs(hash(block.id + t.title + JSON.stringify(t.args))).toString(36),
+      id: prefix + Math.abs(hash(block.id + t.title + JSON.stringify(t.args))).toString(36),
       source: 'llm',
       provider,
       title: String(t.title || 'LLM test').slice(0, 120),
@@ -178,7 +183,32 @@ export async function llmTests(block, requirements, { max = 8 } = {}) {
     });
     if (out.length >= max) break;
   }
-  return { cases: out, provider };
+  return out;
+}
+
+/**
+ * AI inject node: builds input JSON for `block` (the node the AI node feeds) from the data that
+ * really flows into it from the upstream node, plus an optional instruction from the user.
+ */
+export async function llmBridge(block, { upstream, instruction, requirements, count = 3 }) {
+  const system =
+    'You are a senior QA engineer placed BETWEEN two steps of a workflow. You receive a sample of the data that flows into the target function ' +
+    '(either the exact arguments the upstream function passes to it, or the upstream function\'s output), the target\'s code, and an optional instruction. ' +
+    'Write test inputs for the target. Keep the same shape and field names as the sample so they are realistic, then vary values to probe the target: ' +
+    'the realistic case, edge values, values that break business rules, and malformed data. If an instruction is given, follow it first. ' +
+    'Reply with JSON: {"cases":[{"title":string,"category":"happy_path|boundary|business_rule|malformed|security","args":[...],"expect":{"type":"accepts|rejects|handles|equals|subset","value":any},"rationale":string,"requirement":string|null}]}. ' +
+    '"args" is the positional argument list for the target (do not include self/this). Use "__MOCK__" for response/next/callback parameters. ' +
+    '"accepts" = must succeed, "rejects" = must raise/throw deliberately, return an error value or respond 4xx, "handles" = must not crash. ' +
+    LANG_NOTE(block.lang);
+  const user = JSON.stringify({
+    target: { name: block.name, language: block.lang || 'javascript', file: block.file, parameters: block.params, ioContract: block.io, code: block.code },
+    upstream: upstream ? { from: upstream.fromName, relation: upstream.relation === 'args' ? `arguments ${upstream.fromName} passes to ${block.name}` : `output of ${upstream.fromName}`, sample: compact(upstream.sample) } : null,
+    instruction: instruction || null,
+    requirements: (block.requirements || []).map((r) => r.text).concat(requirements || []).slice(0, 8),
+    count
+  });
+  const { json, provider } = await chatJSON(system, user, { maxTokens: 2200 });
+  return { cases: normalizeCases(json.cases || json.tests, block, provider, count, 'a'), provider };
 }
 
 /**

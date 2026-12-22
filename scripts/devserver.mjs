@@ -32,4 +32,4 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: String(e.message || e) }));
   }
 });
-server.listen(8787, () => console.log('ContextFlow dev server on http://localhost:8787'));
+server.listen(8787, () => console.log('Flow-init dev server on http://localhost:8787'));

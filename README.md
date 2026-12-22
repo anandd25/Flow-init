@@ -1,4 +1,4 @@
-# ContextFlow Canvas
+# Flow-init
 
 A Forge app for Jira, built for developers. It reads a GitHub repository in any common language, turns the functions into connected **blocks on a canvas**, generates test cases for every block, and lets you **inject any payload between blocks** to see what each block does and what reaches the blocks after it.
 
@@ -16,7 +16,7 @@ Built for Codegeist 2026 (category: Apps for Software Teams). See [ABOUT.md](ABO
    - **integrated:** the selected block and everything it calls run. Only third-party clients are mocked.
 5. **Inject between blocks.** Open the *Inject* tab of a block, or click an arrow, and send your own arguments and mock return values. The result shows the output, any error, the HTTP response for route handlers, and every downstream call with its arguments. The blocks that ran light up on the canvas.
 6. **Report.** *Post to Jira* writes a block-by-block report, including requirements that no test checks, as an issue comment.
-7. **Rovo and MCP.** The `ContextFlow Test Architect` agent and a `rovo:mcp` module expose the same operations (map, summarize, generate, run/inject, report) to Rovo chat and MCP clients.
+7. **Rovo and MCP.** The `Flow-init Test Architect` agent and a `rovo:mcp` module expose the same operations (map, summarize, generate, run/inject, report) to Rovo chat and MCP clients.
 
 ## Languages
 
@@ -58,14 +58,14 @@ forge deploy
 forge install --demo-site
 ```
 
-Open any Jira issue, choose the **ContextFlow Canvas** panel, and press **Demo: JS** or **Demo: Python**. The same UI is available as a Jira full page ("ContextFlow Canvas" in Apps).
+Open any Jira issue, choose the **Flow-init** panel, and press **Demo: JS** or **Demo: Python**. The same UI is available as a Jira full page ("Flow-init" in Apps).
 
 Optional: `forge variables set --encrypt GITHUB_TOKEN <token>` raises the GitHub rate limit and allows private repositories.
 
 ### Rovo agent and MCP
 
-- Open Rovo chat and select **ContextFlow Test Architect**. Try: *"Map the Python demo and show me which blocks fail."*
-- External MCP clients: an admin enables the tools under *Atlassian Administration → Apps → Sites → your site → Connected apps → ContextFlow Canvas*. The endpoint is `https://mcp.atlassian.com/forge/<appId>` where `<appId>` is the UUID part of `app.id` in `manifest.yml`.
+- Open Rovo chat and select **Flow-init Test Architect**. Try: *"Map the Python demo and show me which blocks fail."*
+- External MCP clients: an admin enables the tools under *Atlassian Administration → Apps → Sites → your site → Connected apps → Flow-init*. The endpoint is `https://mcp.atlassian.com/forge/<appId>` where `<appId>` is the UUID part of `app.id` in `manifest.yml`.
 
 ## How the checks decide pass or fail
 

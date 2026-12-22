@@ -4,17 +4,17 @@ modules:
       resource: canvas
       resolver:
         function: resolver
-      title: ContextFlow Canvas
+      title: Flow-init
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
   jira:globalPage:
     - key: contextflow-global-page
       resource: canvas
       resolver:
         function: resolver
-      title: ContextFlow Canvas
+      title: Flow-init
   rovo:agent:
     - key: contextflow-test-architect
-      name: ContextFlow Test Architect
+      name: Flow-init Test Architect
       description: Maps a repository to blocks, generates test cases for each block and injects them into the workflow.
       prompt: resource:agent-resource;prompts/test-architect.txt
       conversationStarters:
@@ -27,17 +27,48 @@ modules:
         - get-canvas-summary
         - generate-block-tests
         - run-block-tests
+        - inject-between-blocks
         - sync-test-report
   rovo:mcp:
     - key: contextflow-mcp
-      name: ContextFlow Canvas
+      name: Flow-init
       tools:
         - ingest-repo-to-blocks
         - get-canvas-summary
         - generate-block-tests
         - run-block-tests
+        - inject-between-blocks
         - sync-test-report
   action:
+    - key: inject-between-blocks
+      name: Inject AI input between blocks
+      function: act-bridge
+      actionVerb: TRIGGER
+      description: >
+        Places an AI inject node between two blocks. It captures the real data the first block passes to (or returns
+        for) the second block, has the LLM write test inputs for the second block in the same shape, runs them and
+        reports pass or fail.
+      inputs:
+        fromBlock:
+          title: From block
+          type: string
+          required: false
+          description: Name of the upstream block whose data is used as the starting point, for example checkoutHandler.
+        toBlock:
+          title: To block
+          type: string
+          required: true
+          description: Name of the block that receives the injected input, for example validateOrder.
+        instruction:
+          title: Instruction
+          type: string
+          required: false
+          description: What to try, for example "negative quantities" or "an expired coupon".
+        mode:
+          title: Mode
+          type: string
+          required: false
+          description: isolated (downstream mocked) or integrated (downstream blocks run for real).
     - key: ingest-repo-to-blocks
       name: Map repository to blocks
       function: act-ingest
@@ -45,7 +76,7 @@ modules:
       description: >
         Reads a public GitHub repository in any common language (JavaScript, TypeScript, Python, Go, Java, Kotlin,
         C#, Ruby, PHP, Rust and more) or a built-in demo checkout service, extracts its functions and call graph and
-        shows them as connected blocks on the ContextFlow canvas. Test cases are generated for every block.
+        shows them as connected blocks on the Flow-init canvas. Test cases are generated for every block.
       inputs:
         repoUrl:
           title: Repository URL
@@ -141,6 +172,8 @@ modules:
       handler: actions.runBlockTests
     - key: act-report
       handler: actions.syncTestReport
+    - key: act-bridge
+      handler: actions.injectBetweenBlocks
 resources:
   - key: canvas
     path: static/canvas/dist

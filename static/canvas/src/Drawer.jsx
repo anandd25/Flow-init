@@ -169,7 +169,7 @@ function InjectPanel({ block, tests, injection, prefill, busy, onInject }) {
   );
 }
 
-export default function Drawer({ block, tests, runs, injection, engine, busy, tab, setTab, prefill, prefillKey, requirements, onClose, onGenerate, onRun, onInject, onUse }) {
+export default function Drawer({ block, tests, runs, injection, engine, busy, tab, setTab, prefill, prefillKey, onClose, onGenerate, onRun, onInject, onUse, onAddAi }) {
   const stats = blockStats(tests, runs);
   const kind = KIND[block.kind] || KIND.logic;
   return (
@@ -188,6 +188,13 @@ export default function Drawer({ block, tests, runs, injection, engine, busy, ta
           ✕
         </button>
       </div>
+      {onAddAi && (
+        <div className="cf-drawer-cta">
+          <button className="btn btn-ai btn-sm" onClick={onAddAi}>
+            ✦ Add AI inject node in front of {block.name}
+          </button>
+        </div>
+      )}
       <div className="cf-tabs">
         {[
           ['overview', 'Overview'],

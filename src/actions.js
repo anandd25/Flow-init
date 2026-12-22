@@ -1,5 +1,5 @@
 // Forge actions. They are exposed to Rovo agents (rovo:agent) and as MCP tools (rovo:mcp).
-import { ingest, generate, runCases, inject, getSummary, syncReport, getState, findBlock } from './lib/service.js';
+import { ingest, generate, runCases, inject, getSummary, syncReport, getState, findBlock, aiInject } from './lib/service.js';
 import { engineInfo } from './lib/service.js';
 
 const scopeOf = (payload) => payload?.context?.jira?.issueKey || 'global';
@@ -22,7 +22,7 @@ export function ingestRepo(payload) {
       languages: state.graph.stats.languages,
       blocks: state.graph.blocks.map((b) => ({ name: b.name, language: b.lang, execution: b.execution, kind: b.kind, file: b.file, calls: b.calls.map((id) => id.split('::').pop()), testCases: (state.tests[b.id] || []).length })),
       requirements: state.graph.requirements,
-      note: 'Blocks are on the ContextFlow canvas. Use generate-block-tests and run-block-tests next.'
+      note: 'Blocks are on the Flow-init canvas. Use generate-block-tests and run-block-tests next.'
     };
   });
 }
@@ -61,6 +61,28 @@ export function runBlockTests(payload) {
       failed: results.filter((x) => x.status === 'failed').length,
       couldNotRun: results.filter((x) => x.status === 'error').length,
       results
+    };
+  });
+}
+
+export function injectBetweenBlocks(payload) {
+  return guard(async () => {
+    const scope = scopeOf(payload);
+    const state = await getState(scope);
+    if (!state.graph) return { error: 'No repository has been mapped yet. Use ingest-repo-to-blocks first.' };
+    const to = findBlock(state.graph, payload.toBlock);
+    if (!to) return { error: `Unknown block "${payload.toBlock}"` };
+    const from = payload.fromBlock ? findBlock(state.graph, payload.fromBlock) : null;
+    if (payload.fromBlock && !from) return { error: `Unknown block "${payload.fromBlock}"` };
+    const id = `ai-rovo-${(from ? from.name + '-' : '') + to.name}`.replace(/[^\w-]/g, '-').slice(0, 60);
+    const r = await aiInject(scope, { id, fromId: from?.id, toId: to.id, instruction: payload.instruction || '', count: 3, mode: payload.mode === 'integrated' ? 'integrated' : 'isolated' });
+    const cases = r.tests.filter((c) => c.aiNode === id);
+    return {
+      between: from ? `${from.name} -> ${to.name}` : to.name,
+      upstreamData: r.node.result.upstream ? { relation: r.node.result.upstream.relation, sample: r.node.result.upstream.sample } : null,
+      generator: r.engine,
+      warning: r.warning,
+      results: cases.map((c) => ({ test: c.title, args: c.args, expect: c.expect.type, status: r.runs[c.id]?.status, simulated: !!r.runs[c.id]?.simulated, detail: r.runs[c.id]?.message }))
     };
   });
 }

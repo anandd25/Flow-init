@@ -6,14 +6,14 @@ Reviewing a change means following data through code you did not write: a reques
 
 ## What it does
 
-ContextFlow Canvas is a Forge app for Jira, built for developers. It reads a GitHub repository in JavaScript, TypeScript, Python, Go, Java, Kotlin, C#, Ruby, PHP, Rust and other common languages, and draws it as a workflow of connected blocks, one per function. For every block it:
+Flow-init is a Forge app for Jira, built for developers. It reads a GitHub repository in JavaScript, TypeScript, Python, Go, Java, Kotlin, C#, Ruby, PHP, Rust and other common languages, and draws it as a workflow of connected blocks, one per function. For every block it:
 
 - generates test cases (happy path, boundary, business rule, malformed input, security) from the code's own guard clauses and from the requirements in the Jira issue;
 - runs them isolated (everything downstream mocked) or integrated (downstream blocks run too);
 - lets you inject your own payload between any two blocks and shows the output, errors, and every downstream call with its arguments, lighting up the path it took on the canvas;
 - posts a block-by-block report back to the Jira issue.
 
-The same operations are available to the **ContextFlow Test Architect** Rovo agent and as **MCP tools** through the `rovo:mcp` module.
+The same operations are available to the **Flow-init Test Architect** Rovo agent and as **MCP tools** through the `rovo:mcp` module.
 
 ## How we built it
 

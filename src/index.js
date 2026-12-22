@@ -1,5 +1,5 @@
 import Resolver from '@forge/resolver';
-import { getState, ingest, generate, runCases, runAll, inject, syncReport, getSummary } from './lib/service.js';
+import { getState, ingest, generate, runCases, runAll, inject, syncReport, getSummary, saveAiNode, deleteAiNode, aiInject } from './lib/service.js';
 
 // `.default` covers plain-Node ESM/CJS interop (used by scripts/devserver.mjs); the Forge bundler passes the class directly.
 const resolver = new (Resolver.default || Resolver)();
@@ -26,5 +26,8 @@ define('runAll', (req) => runAll(scopeOf(req), { mode: req.payload?.mode }));
 define('inject', (req) => inject(scopeOf(req), req.payload.blockId, req.payload));
 define('getSummary', (req) => getSummary(scopeOf(req)));
 define('syncReport', (req) => syncReport(scopeOf(req), issueOf(req)));
+define('saveAiNode', (req) => saveAiNode(scopeOf(req), req.payload.node));
+define('deleteAiNode', (req) => deleteAiNode(scopeOf(req), req.payload.id));
+define('aiInject', (req) => aiInject(scopeOf(req), req.payload || {}));
 
 export const handler = resolver.getDefinitions();

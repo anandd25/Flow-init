@@ -18,7 +18,7 @@ export function parseRepoUrl(input) {
 }
 
 async function gh(url, token) {
-  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'contextflow-canvas' };
+  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'flow-init' };
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(url, { headers });
   if (res.status === 404) throw new Error('Repository or branch not found (private repositories need a GITHUB_TOKEN)');
