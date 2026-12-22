@@ -5,9 +5,13 @@ import { KIND } from './utils.js';
 export default function BlockNode({ data }) {
   const { block, stats, touched, selected } = data;
   const kind = KIND[block.kind] || KIND.logic;
+  const write = block.testability === 'write';
   let tone = 'idle';
   let label = stats.total ? `${stats.total} tests` : 'no tests';
-  if (stats.failed > 0) {
+  if (write) {
+    tone = 'write';
+    label = 'writes DB · not tested';
+  } else if (stats.failed > 0) {
     tone = 'bad';
     label = `${stats.failed} failed · ${stats.passed}/${stats.total}`;
   } else if (stats.total > 0 && stats.passed === stats.total) {
@@ -21,7 +25,11 @@ export default function BlockNode({ data }) {
     label = `${stats.errors} could not run`;
   }
   return (
-    <div className={`cf-node tone-${tone} ${selected ? 'is-selected' : ''} ${touched ? 'is-touched' : ''}`} style={{ '--kind': kind.color }}>
+    <div
+      className={`cf-node tone-${tone} ${selected ? 'is-selected' : ''} ${touched ? 'is-touched' : ''}`}
+      style={{ '--kind': kind.color }}
+      title={write ? `Only writes to ${(block.writes || []).join(', ') || 'a database / external system'}. Its output is the write itself, so it is not tested.` : undefined}
+    >
       <Handle type="target" position={Position.Left} />
       <div className="cf-node-top">
         <span className="cf-kind" style={{ color: kind.color, background: kind.bg }}>
@@ -30,6 +38,11 @@ export default function BlockNode({ data }) {
         {block.route && (
           <span className="cf-route" title={`${block.route.method} ${block.route.path}`}>
             {block.route.method} {block.route.path}
+          </span>
+        )}
+        {!write && block.testability === 'value' && (
+          <span className="cf-returns" title="Returns a value that can be checked">
+            ↩ returns
           </span>
         )}
         {block.execution === 'simulated' && (

@@ -333,13 +333,22 @@ function analyseBody(body, params, lang, importedNames, consts = {}) {
       }
     }
   });
+  // Does the function hand back a value? Explicit `return x`, or the implicit last expression in
+  // Ruby/Elixir/Scala/Kotlin-style bodies. Rust returns a value only when the signature has `->`.
+  const head = body.split('\n')[0];
+  let returnsValue = /\breturn\s+[^\s;}]/.test(clean);
+  if (!returnsValue && ['ruby', 'elixir', 'scala'].includes(lang)) returnsValue = true;
+  if (!returnsValue && lang === 'rust') returnsValue = /->/.test(head);
+  if (!returnsValue && lang === 'kotlin') returnsValue = /\)\s*(:\s*\w|=)/.test(head);
+  if (returnsValue && /\bvoid\s+\w+\s*\(/.test(head)) returnsValue = false;
+
   return {
     calls: [...calls],
     callSites: [],
     externalCalls: [...ext],
     accessed,
     guards,
-    returns: [],
+    returns: returnsValue ? ['value'] : [],
     throws: /\b(raise|throw|panic!?|abort)\b/.test(clean),
     isAsync: /\b(async|await)\b/.test(clean)
   };

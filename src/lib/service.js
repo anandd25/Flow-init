@@ -164,7 +164,8 @@ export async function ingest(scope, { repoUrl, branch, demo }, issueKey) {
   const reqMap = mapRequirements(built.blocks, requirements);
 
   const tests = {};
-  for (const b of built.blocks) tests[b.id] = heuristicTests(b);
+  // write-only functions (their only output is a database / external write) get no tests
+  for (const b of built.blocks) tests[b.id] = b.testability === 'write' ? [] : heuristicTests(b);
 
   const { fnMeta, fileMeta, ...pub } = built;
   const graph = { ...pub, meta: { ...meta, builtAt: new Date().toISOString(), issueKey: issueKey || null, issueSummary }, requirements: reqMap };
@@ -249,6 +250,7 @@ export async function aiInject(scope, { id, fromId, toId, instruction = '', desc
   requireGraph(ctx);
   const to = ctx.graph.blocks.find((b) => b.id === toId);
   if (!to) throw new Error('Connect the AI node to a target block first (drag from its right handle to a block).');
+  if (notTestableReason(to)) throw new Error(notTestableReason(to));
   const from = fromId ? ctx.graph.blocks.find((b) => b.id === fromId) : null;
   const n = Math.max(1, Math.min(6, Number(count) || 3));
   let upstream = from ? await upstreamSample(ctx, from, to) : null;
@@ -348,6 +350,12 @@ function resolveTarget(graph, from, target) {
   return hit ? hit.id : null;
 }
 
+export function notTestableReason(block) {
+  if (block.testability !== 'write') return null;
+  const w = (block.writes || []).join(', ');
+  return `${block.name} only writes to a database or external system${w ? ` (${w})` : ''} and has no logic of its own, so its only output is the write itself. Flow-init does not test it; test the functions that prepare its data instead.`;
+}
+
 function requireGraph(ctx) {
   if (!ctx.graph || !ctx.engine) throw new Error('No repository has been mapped yet. Map a repository first.');
 }
@@ -368,6 +376,7 @@ export async function generate(scope, blockRef, { useLLM = true } = {}) {
   requireGraph(ctx);
   const block = findBlock(ctx.graph, blockRef);
   if (!block) throw new Error(`Unknown block "${blockRef}"`);
+  if (notTestableReason(block)) throw new Error(notTestableReason(block));
   const reqs = ctx.graph.requirements.map((r) => r.text);
   const heuristic = heuristicTests(block);
   let cases = heuristic;
@@ -461,6 +470,8 @@ export function summarize(graph, st) {
     return {
       name: b.name,
       kind: b.kind,
+      testability: b.testability,
+      notTested: notTestableReason(b) || undefined,
       lang: b.lang,
       execution: b.execution,
       file: `${b.file}:${b.line}`,
@@ -489,7 +500,7 @@ export async function syncReport(scope, issueKey) {
   const ctx = await load(scope);
   requireGraph(ctx);
   const s = summarize(ctx.graph, ctx.st);
-  const lines = s.blocks.map((b) => `${b.failed ? '❌' : b.passed ? '✅' : '⚪'} ${b.name} (${b.lang}, ${b.kind}, ${b.file}${b.execution === 'simulated' ? ', LLM-simulated' : ''}): ${b.passed}/${b.tests} passed${b.failed ? `, ${b.failed} failed` : ''}`);
+  const lines = s.blocks.map((b) => b.testability === 'write' ? `⏭ ${b.name} (${b.file}): not tested, it only writes to a database / external system` : `${b.failed ? '❌' : b.passed ? '✅' : '⚪'} ${b.name} (${b.lang}, ${b.kind}, ${b.file}${b.execution === 'simulated' ? ', LLM-simulated' : ''}): ${b.passed}/${b.tests} passed${b.failed ? `, ${b.failed} failed` : ''}`);
   const failures = s.blocks.flatMap((b) => b.failures.slice(0, 3).map((f) => `${b.name}: ${f.test} → ${f.problem}${f.requirement ? ` [requirement: ${f.requirement}]` : ''}`));
   const doc = {
     version: 1,

@@ -373,7 +373,11 @@ export default function App() {
   };
 
   // AI → A → AI: an input node feeding A and an analyser node reading A's output
+  const writeOnly = (id) => graph?.blocks.find((b) => b.id === id)?.testability === 'write';
+  const noTestToast = (id) => setToast(`${short(id)} only writes to a database / external system, so it is not tested. Test the function that prepares its data instead.`);
+
   const addAiTest = (targetId, fromId = null) => {
+    if (writeOnly(targetId)) return noTestToast(targetId);
     addAi({ toId: targetId, fromId, ...placeAround(targetId) });
     setToast(`AI test added around ${short(targetId)}: AI input → ${short(targetId)} → AI analyser. Press ▶ Run.`);
   };
@@ -402,6 +406,7 @@ export default function App() {
   );
 
   const onConnect = ({ source, target }) => {
+    if ((isOut(target) && writeOnly(source)) || (isAi(source) && !isAi(target) && writeOnly(target))) return noTestToast(isOut(target) ? source : target);
     if (isOut(target)) {
       // block → analyser: analyse that block's output
       const id = baseAi(target);
@@ -494,6 +499,17 @@ export default function App() {
               Add an <b>AI inject node</b> between two nodes: it captures the real data the first node passes to (or returns for) the second, has the LLM write test inputs in
               the same JSON shape, runs the second node with them and evaluates the results against the Jira requirements.
             </p>
+            <div className="label">What gets tested</div>
+            <ul className="cf-list">
+              <li>
+                Functions that <b>return something</b> (a result, a validation outcome, a price, an HTTP response) are shown first and tested: their output can be checked.
+              </li>
+              <li>
+                Functions that <b>only write to a database or external system</b> (for example an insert with no logic of its own) are shown greyed out as “not tested”. Their only
+                output is the write itself, and Flow-init never connects to real databases, so there is nothing meaningful to check. Test the functions that prepare their data
+                instead. Functions with their own logic that also call a database or API are still tested, with those calls mocked and recorded.
+              </li>
+            </ul>
             <div className="label">How nodes run</div>
             <ul className="cf-list">
               <li>JavaScript and TypeScript run for real in an isolated sandbox.</li>
@@ -514,7 +530,10 @@ export default function App() {
           <span className="cf-sub-repo">
             <b>{graph.meta.name}</b> <span className="muted">@ {graph.meta.branch}</span>
           </span>
-          <span className="cf-stat">{graph.blocks.length} functions</span>
+          <span className="cf-stat" title={`${graph.stats?.testability?.value || 0} return a value, ${graph.stats?.testability?.write || 0} only write, ${graph.stats?.testability?.void || 0} return nothing (in the whole repo)`}>
+            {graph.blocks.length} functions
+            {graph.blocks.some((b) => b.testability === 'write') ? ` · ${graph.blocks.filter((b) => b.testability === 'write').length} write-only` : ''}
+          </span>
           <span className="cf-stat">{layout.groups.length} files</span>
           <span className="cf-stat">{graph.edges.length} calls</span>
           {graph.stats?.languages && <span className="cf-stat">{Object.keys(graph.stats.languages).map((l) => LANG[l] || l).join(' · ')}</span>}

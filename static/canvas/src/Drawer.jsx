@@ -188,12 +188,19 @@ export default function Drawer({ block, tests, runs, injection, engine, busy, ta
           ✕
         </button>
       </div>
-      {onAddAi && (
-        <div className="cf-drawer-cta">
-          <button className="btn btn-ai btn-sm" onClick={onAddAi}>
-            ✦ Test {block.name} with AI (AI → {block.name} → AI)
-          </button>
+      {block.testability === 'write' ? (
+        <div className="cf-notest">
+          <b>Not tested: writes to a database / external system.</b> {block.name} only performs {(block.writes || []).join(', ') || 'a write'} and has no logic of its own, so the
+          write is its only output. Flow-init does not test it; test the functions that prepare its data instead. You can still inject a payload to see what it would send.
         </div>
+      ) : (
+        onAddAi && (
+          <div className="cf-drawer-cta">
+            <button className="btn btn-ai btn-sm" onClick={onAddAi}>
+              ✦ Test {block.name} with AI (AI → {block.name} → AI)
+            </button>
+          </div>
+        )
       )}
       <div className="cf-tabs">
         {[
@@ -212,6 +219,16 @@ export default function Drawer({ block, tests, runs, injection, engine, busy, ta
             <div className="label">Contract</div>
             <table className="cf-table">
               <tbody>
+                <tr>
+                  <td>Output</td>
+                  <td>
+                    {block.testability === 'write'
+                      ? `only a write: ${(block.writes || []).join(', ')} (not tested)`
+                      : block.testability === 'void'
+                        ? 'returns nothing (low value to test)'
+                        : `returns ${block.io.returns}${block.writes?.length ? ` · also calls ${block.writes.join(', ')} (mocked)` : ''}`}
+                  </td>
+                </tr>
                 <tr>
                   <td>Language</td>
                   <td>{LANG[block.lang] || block.lang}</td>
@@ -263,7 +280,7 @@ export default function Drawer({ block, tests, runs, injection, engine, busy, ta
         {tab === 'tests' && (
           <div>
             <div className="cf-actions">
-              <button className="btn btn-primary" disabled={!!busy} onClick={onGenerate}>
+              <button className="btn btn-primary" disabled={!!busy || block.testability === 'write'} onClick={onGenerate} title={block.testability === 'write' ? 'Write-only functions are not tested' : undefined}>
                 {busy === `gen:${block.id}` ? 'Generating…' : 'Generate tests'}
               </button>
               <button className="btn" disabled={!!busy || !tests.length} onClick={() => onRun(null)}>

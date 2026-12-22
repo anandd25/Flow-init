@@ -183,7 +183,8 @@ function analyseFunction(fnNode, code, consts, params) {
       else if (a.type === 'Literal') returns.add(a.value === null ? 'null' : typeof a.value);
       else if (a.type === 'TemplateLiteral') returns.add('string');
       else if (a.type === 'BinaryExpression' || a.type === 'LogicalExpression') returns.add('value');
-      else if (a.type === 'CallExpression' || a.type === 'AwaitExpression') returns.add('value');
+      else if (a.type === 'Identifier' && a.name === 'undefined') returns.add('undefined');
+      else returns.add('value'); // identifiers, member access, calls, await, conditionals, new …
     }
     if (n.type === 'CallExpression') {
       const c = n.callee;
@@ -220,6 +221,9 @@ function analyseFunction(fnNode, code, consts, params) {
       // `x || throw` patterns are rare in JS; skip
     }
   });
+
+  // expression-bodied arrow functions return their expression
+  if (fnNode.body && fnNode.body.type !== 'BlockStatement') returns.add('value');
 
   const accessedPaths = [];
   for (const a of accessed) {

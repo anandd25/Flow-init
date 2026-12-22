@@ -67,6 +67,18 @@ Optional: `forge variables set --encrypt GITHUB_TOKEN <token>` raises the GitHub
 - Open Rovo chat and select **Flow-init Test Architect**. Try: *"Map the Python demo and show me which blocks fail."*
 - External MCP clients: an admin enables the tools under *Atlassian Administration → Apps → Sites → your site → Connected apps → Flow-init*. The endpoint is `https://mcp.atlassian.com/forge/<appId>` where `<appId>` is the UUID part of `app.id` in `manifest.yml`.
 
+## What gets tested
+
+Every function is classified when the repo is mapped:
+
+| Class | Meaning | On the canvas |
+| --- | --- | --- |
+| returns a value | it returns a result, a validation outcome, an HTTP response… | shown first, tested (`↩ returns` badge) |
+| write-only | its job is a database / external write and it has no logic of its own (no guards, no calls to other repo functions, no deliberate errors) | greyed out, **not tested**: its only output is the write, and Flow-init never connects to real databases |
+| returns nothing | no return value and no observable write | low priority, only shown when a workflow calls it |
+
+Functions with their own logic that also write (for example a payment function that validates input, then calls Stripe) are tested, with the external call mocked and recorded. Write-only functions should be covered by integration tests against a real or containerised database, which is outside the scope of this app.
+
 ## How the checks decide pass or fail
 
 | Expectation | Passes when |

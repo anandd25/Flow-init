@@ -52,6 +52,32 @@ function classify(f, externalCalls) {
 const isRunnable = (f) => !f.noSandbox && (!f.lang || f.lang === 'javascript' || f.lang === 'typescript');
 const isAst = (f) => !f.noSandbox && (!f.lang || f.lang === 'javascript' || f.lang === 'typescript');
 
+// Calls that change state outside the function: database writes, payments, messages, files.
+const WRITE_VERB = /^(insert\w*|save\w*|update\w*|upsert\w*|delete\w*|remove\w*|destroy\w*|drop\w*|create\w*|put\w*|post|patch|write\w*|send\w*|publish\w*|emit|commit|execute|exec|set|setex|hset|hmset|del|lpush|rpush|incr\w*|charge\w*|bulk\w*|persist|flush\w*|truncate|enqueue|add_all|merge|refund\w*|transfer\w*)$/i;
+// Member calls that are database writes even when the client object is not resolvable (e.g. db.collection('x').insertOne()).
+const DB_WRITE_METHOD = /^(insertOne|insertMany|insert_one|insert_many|updateOne|updateMany|update_one|update_many|replaceOne|deleteOne|deleteMany|delete_one|delete_many|findOneAndUpdate|findOneAndDelete|findOneAndReplace|bulkWrite|bulk_write|executemany|commit)$/;
+
+/**
+ * value  – returns something worth checking (or is a route handler that responds)
+ * write  – its job is a write to a database / external system and it has no logic of its own
+ *          (no guards, no repo calls, no deliberate errors); the only "output" is the write itself
+ * void   – returns nothing and writes nothing that can be observed
+ */
+function classifyTestability(f) {
+  const ext = (f.externalCalls || []).map((e) => String(e).split(':').pop());
+  const writes = ext.filter((e) => WRITE_VERB.test(e.replace(/\(\)/g, '').split('.').pop()));
+  for (const c of f.calls || []) {
+    const m = c.startsWith('.') ? c.slice(1) : null;
+    if (m && DB_WRITE_METHOD.test(m) && !writes.some((w) => w.endsWith(m))) writes.push(`${m}()`);
+  }
+  const returnsValue = f.kind === 'route' || (f.returns || []).some((r) => r !== 'null' && r !== 'undefined');
+  const hasLogic = (f.guards || []).length > 0 || (f.callIds || []).length > 0 || !!f.throws;
+  f.writes = [...new Set(writes)].slice(0, 4);
+  if (f.writes.length && !hasLogic) f.testability = 'write';
+  else if (!returnsValue && !f.writes.length) f.testability = 'void';
+  else f.testability = 'value';
+}
+
 const UTILITY_NAME = /(err|error|log|print|db|database|config|conf|util|helper|format|json|render|abort|fail|respond|response|serialize|env|getenv)/i;
 
 /**
@@ -64,11 +90,15 @@ function selectBlocks(all, ranked, funcs, fanIn, maxBlocks) {
   const hub = Math.max(4, Math.ceil(all.length * 0.06));
   const utility = (f) => (fanIn[f.id] || 0) >= hub && f.callIds.length <= 1 && UTILITY_NAME.test(f.methodName || f.name);
   const useful = (id) => funcs[id] && !utility(funcs[id]);
+  const valuable = (f) => f && f.testability === 'value';
   const keep = new Set();
-  const add = (id) => {
-    if (keep.size < maxBlocks && useful(id)) keep.add(id);
+  // write-only / void functions are shown only as direct callees of a workflow (to show where data ends up)
+  const add = (id, depth = 0) => {
+    if (keep.size >= maxBlocks || !useful(id)) return;
+    if (!valuable(funcs[id]) && depth !== 1) return;
+    keep.add(id);
   };
-  const seeds = ranked.filter((f) => !utility(f) && f.callIds.some(useful));
+  const seeds = ranked.filter((f) => !utility(f) && valuable(f) && f.callIds.some(useful));
   const perSeed = Math.max(3, Math.ceil(maxBlocks / 3));
   for (const s of seeds) {
     if (keep.size >= maxBlocks) break;
@@ -81,8 +111,8 @@ function selectBlocks(all, ranked, funcs, fanIn, maxBlocks) {
       const [id, depth] = queue.shift();
       if (seen.has(id)) continue;
       seen.add(id);
-      add(id);
-      if (depth < 3) for (const c of funcs[id]?.callIds || []) queue.push([c, depth + 1]);
+      add(id, depth);
+      if (depth < 3 && valuable(funcs[id])) for (const c of funcs[id]?.callIds || []) queue.push([c, depth + 1]);
     }
   }
   for (const f of ranked) {
@@ -268,9 +298,17 @@ export function buildGraph(files, opts = {}) {
   for (const f of Object.values(funcs)) for (const id of f.callIds) fanIn[id] = (fanIn[id] || 0) + 1;
 
   const all = Object.values(funcs);
+  for (const f of all) classifyTestability(f);
   for (const f of all) {
     f.blockKind = classify(f, f.externalCalls);
-    f.score = (f.kind === 'route' ? 6 : 0) + (f.exported ? 2 : 0) + (fanIn[f.id] || 0) + f.callIds.length + (f.externalCalls.length ? 2 : 0) + (f.guards.length ? 1 : 0) + (f.throws ? 1 : 0);
+    f.score =
+      (f.kind === 'route' ? 6 : 0) +
+      (f.exported ? 2 : 0) +
+      (fanIn[f.id] || 0) +
+      f.callIds.length +
+      (f.guards.length ? 2 : 0) +
+      (f.throws ? 1 : 0) +
+      (f.testability === 'value' ? 4 : f.testability === 'write' ? -6 : -4);
   }
   const ranked = [...all].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
   const keep = selectBlocks(all, ranked, funcs, fanIn, maxBlocks);
@@ -306,6 +344,8 @@ export function buildGraph(files, opts = {}) {
       line: f.line,
       exported: f.exported,
       route: f.routeInfo || null,
+      testability: f.testability,
+      writes: f.writes,
       lang: f.lang || 'javascript',
       execution: isRunnable(f) ? 'sandbox' : 'simulated',
       params: f.params.map((p) => p.name),
@@ -349,7 +389,7 @@ export function buildGraph(files, opts = {}) {
     edges,
     fnMeta,
     fileMeta,
-    stats: { files: files.length, parsed: ok.length, functions: all.length, blocks: blocks.length, edges: edges.length, entryBlocks: [...hasEntry], languages, fallbackFiles: fallbackFiles.length },
+    stats: { files: files.length, parsed: ok.length, functions: all.length, blocks: blocks.length, edges: edges.length, entryBlocks: [...hasEntry], languages, fallbackFiles: fallbackFiles.length, testability: all.reduce((m, f) => ((m[f.testability] = (m[f.testability] || 0) + 1), m), {}) },
     parseErrors,
     fallbackFiles
   };

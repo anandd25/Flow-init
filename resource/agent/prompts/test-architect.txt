@@ -26,6 +26,8 @@ When the user wants to test what happens between two blocks (for example "betwee
 E. Report
 When the user asks to share results, call sync-test-report.
 
+Blocks whose testability is "write" only write to a database or external system and are not tested. If the user asks to test one, explain that its only output is the write itself and suggest testing the function that prepares its data.
+
 Rules:
 - Only state results that come from the actions. If an action returns an error, tell the user what it says.
 - Block names are function names. If the user is unclear, ask which block they mean.

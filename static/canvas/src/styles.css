@@ -121,6 +121,12 @@ select { height: 32px; border: 1px solid var(--border); border-radius: 6px; padd
 .cf-node.tone-good { border-color: #7EE2B8; border-left-color: var(--kind); }
 .cf-node.tone-bad { border-color: #F87168; border-left-color: var(--kind); background: #FFFBFA; }
 .cf-node.tone-warn { border-color: #F5CD47; border-left-color: var(--kind); }
+.cf-node.tone-write { border-style: dashed; border-color: #B3B9C4; border-left-style: solid; border-left-color: #B3B9C4; background: #F7F8F9; box-shadow: none; }
+.cf-node.tone-write .cf-node-name { color: var(--muted); }
+.pill-write { background: #EBECF0; color: #626F86; }
+.cf-returns { font-size: 10px; font-weight: 600; color: #216E4E; background: #DCFFF1; border-radius: 3px; padding: 1px 5px; }
+.cf-notest { border: 1px dashed #B3B9C4; background: #F7F8F9; border-radius: 6px; padding: 8px 10px; margin: 0 14px 8px; font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
+.cf-notest b { color: var(--text); }
 .cf-node.is-selected { box-shadow: 0 0 0 3px rgba(12, 102, 228, .35), var(--shadow-2); }
 .cf-node.is-touched { box-shadow: 0 0 0 3px rgba(12, 102, 228, .55), var(--shadow-2); }
 .cf-node-top { display: flex; gap: 5px; align-items: center; min-height: 18px; }

@@ -22,6 +22,12 @@ The same operations are available to the **Flow-init Test Architect** Rovo agent
 - **Execution:** JavaScript and TypeScript blocks run for real in a locked-down Node `vm` sandbox with recording stubs. Forge only runs Node.js, so blocks in other languages are simulated: the LLM traces the code for each input. Simulated results are always labelled.
 - **LLMs:** due to constrained funds, we used **free-tier LLMs only**. **Groq** is the primary model and **Google Gemini** is the automatic fallback when Groq is rate-limited or fails. Both are called through their OpenAI-compatible endpoints, and model names are Forge variables so they can follow free-tier changes. Without any key the app still works, using static analysis for test generation.
 
+## What it tests, and what it doesn't
+
+Flow-init puts the functions that **return something valuable** first: a validation result, a computed total, a parsed object, an HTTP response. Their output can be checked, so that is where generated tests and the AI analyser find real bugs.
+
+Functions that **only write to a database or external system** (for example `saveOrder`, which does nothing but `insertOne`) are shown greyed out and marked **not tested**. Their only output is the write itself, and Flow-init never connects to real databases or services, so there is nothing meaningful to check. Testing them properly needs an integration test against a real or containerised database, which is outside what a Jira app should do. Instead, Flow-init tests the functions that prepare the data those writes receive. Functions that have their own logic and also call a database or API (for example `chargeCard`, which validates the token before charging) are still tested, with the call mocked and its arguments recorded.
+
 ## Challenges
 
 - Turning dozens of functions into a readable workflow. Picking the top-scoring functions gave a canvas full of `NewError` and `GetDB`. We now follow workflows from entry points and leave out shared utilities.
