@@ -144,7 +144,9 @@ export default function App() {
           setTouched(r.touched);
           const cs = r.tests.filter((c) => c.aiNode === id);
           const pass = cs.filter((c) => r.runs[c.id]?.status === 'passed').length;
-          setToast(`${r.warning ? r.warning + ' ' : ''}AI node ran ${cs.length} case${cs.length === 1 ? '' : 's'} on ${short(r.blockId)}: ${pass} passed, ${cs.length - pass} not.`);
+          const an = r.node.result?.analysis;
+          const verdict = an ? (an.bugs ? `${an.bugs} bug${an.bugs > 1 ? 's' : ''} found` : 'no bugs found') : `${pass} of ${cs.length} checks passed`;
+          setToast(`${r.warning ? r.warning + ' ' : ''}Injected ${cs.length} input${cs.length === 1 ? '' : 's'} into ${short(r.blockId)} and analysed the output: ${verdict}.`);
         })
         .catch((e) => setError(e.message))
         .finally(() => setAiBusy(null));
@@ -350,7 +352,12 @@ export default function App() {
   const addAiInFront = (targetId) => {
     const t = absPos(targetId);
     const callers = graph.edges.filter((e) => e.to === targetId).map((e) => e.from);
-    addAi({ toId: targetId, fromId: callers[0] || null, ...(t ? { x: t.x - AI_W - 70, y: t.y } : viewCenter()) });
+    // place it just below the caller's file card (columns are narrower than an AI node)
+    const callerNode = callers[0] ? nodes.find((n) => n.id === callers[0]) : null;
+    const card = callerNode ? nodes.find((n) => n.id === callerNode.parentId) : null;
+    const cardH = card ? card.measured?.height || parseFloat(card.style?.height) || 0 : 0;
+    const pos = card ? { x: card.position.x + 10, y: card.position.y + cardH + 30 } : t ? { x: t.x - AI_W - 60, y: t.y + 150 } : viewCenter();
+    addAi({ toId: targetId, fromId: callers[0] || null, ...pos });
     setToast(callers[0] ? `AI node added between ${short(callers[0])} and ${short(targetId)}. Press ▶ Run.` : `AI node added in front of ${short(targetId)}. Drag from any block into it to use that block's data.`);
   };
 

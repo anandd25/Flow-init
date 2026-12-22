@@ -82,7 +82,20 @@ export function injectBetweenBlocks(payload) {
       upstreamData: r.node.result.upstream ? { relation: r.node.result.upstream.relation, sample: r.node.result.upstream.sample } : null,
       generator: r.engine,
       warning: r.warning,
-      results: cases.map((c) => ({ test: c.title, args: c.args, expect: c.expect.type, status: r.runs[c.id]?.status, simulated: !!r.runs[c.id]?.simulated, detail: r.runs[c.id]?.message }))
+      analysis: r.node.result.analysis ? { summary: r.node.result.analysis.summary, suggestedFixes: r.node.result.analysis.fixes } : null,
+      results: cases.map((c) => {
+        const run = r.runs[c.id];
+        const out = run?.run;
+        return {
+          test: c.title,
+          input: c.args,
+          output: out ? (out.outcome === 'threw' ? { threw: out.error } : out.res || out.value) : null,
+          check: run?.status,
+          verdict: run?.analysis?.verdict || null,
+          why: run?.analysis?.explanation || run?.message,
+          simulated: !!run?.simulated
+        };
+      })
     };
   });
 }

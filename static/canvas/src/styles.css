@@ -151,6 +151,24 @@ select { height: 32px; border: 1px solid var(--border); border-radius: 6px; padd
 .cf-ai-route span { overflow: hidden; text-overflow: ellipsis; }
 .cf-ai-arrow { color: var(--ai); flex: none; }
 .cf-ai-instr { font-size: 11px; color: var(--text-2); font-style: italic; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-ai-summary { font-size: 11px; color: var(--text-2); line-height: 1.35; max-height: 44px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; margin-bottom: 2px; }
+.cf-analysis { border: 1px solid #DFD8FD; background: #FAF8FF; border-radius: 8px; padding: 10px 12px; margin: 12px 0 4px; line-height: 1.5; }
+.cf-analysis.has-bugs { border-color: #FFC1BA; background: #FFF7F6; }
+.cf-analysis.is-ok { border-color: #B3F0D5; background: #F4FFFA; }
+.cf-analysis p { margin: 6px 0; }
+.cf-analysis-head { display: flex; justify-content: space-between; font-weight: 700; color: var(--ai-d); }
+.cf-analysis.has-bugs .cf-analysis-count { color: var(--red); }
+.cf-analysis.is-ok .cf-analysis-count { color: var(--green); }
+.cf-io { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 10px 6px; }
+.cf-io .cf-json { max-height: 180px; font-size: 11px; }
+.cf-io .cf-json.is-err { color: #AE2E24; background: #FFF5F4; }
+.cf-io-label { font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--muted); letter-spacing: .04em; }
+.cf-io-calls { padding: 0 10px 6px; font-size: 11px; color: var(--muted); font-family: var(--mono); word-break: break-all; }
+.cf-case-check { padding: 5px 10px; font-size: 11.5px; color: var(--muted); border-top: 1px solid var(--border-2); }
+.chip.verdict-bug { background: #FFECEB; color: #AE2E24; font-weight: 700; }
+.chip.verdict-correct, .chip.verdict-bad_test { background: #DCFFF1; color: #216E4E; }
+.chip.verdict-suspicious { background: #FFF7D6; color: #7F5F01; }
+.chip.chk-failed { color: #AE2E24; } .chip.chk-passed { color: #216E4E; }
 .cf-ai-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 4px; }
 .cf-ai-handle { width: 12px !important; height: 12px !important; background: var(--ai) !important; }
 .react-flow__minimap { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; box-shadow: var(--shadow-1); }

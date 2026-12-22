@@ -2,7 +2,7 @@ import { buildGraph } from './graph.js';
 import { heuristicTests, mapRequirements, evaluate, closestRequirement } from './testgen.js';
 import { runBlock } from './sandbox.js';
 import { fetchRepoFiles } from './github.js';
-import { llmConfigured, llmLabel, llmTests, llmSimulate, llmBridge } from './llm.js';
+import { llmConfigured, llmLabel, llmTests, llmSimulate, llmBridge, llmAnalyse } from './llm.js';
 import { getIssueRequirements, addIssueComment, textPara, bullets } from './jira.js';
 import { getBlob, putBlob, scopeId } from './store.js';
 import { DEMO_REPO, DEMO_REQUIREMENTS } from '../demo/checkoutRepo.js';
@@ -10,6 +10,7 @@ import { DEMO_PY_REPO } from '../demo/checkoutRepoPy.js';
 
 const MAX_RUN_MS = 17000;
 const MAX_BLOCKS = 36;
+const short = (id) => String(id || '').split('::').pop();
 
 const clip = (v, n = 1500) => {
   const s = JSON.stringify(v);
@@ -281,6 +282,25 @@ export async function aiInject(scope, { id, fromId, toId, instruction = '', coun
   list = list.map((c) => ({ ...c, aiNode: id, requirement: c.requirement ? closestRequirement(c.requirement, reqs) : undefined, mode }));
 
   const runs = await execCases(ctx, to, list, mode);
+
+  // Analyse the outputs: what the target actually did with each injected input.
+  let analysis = null;
+  const ran = list.filter((c) => runs[c.id] && runs[c.id].status !== 'error');
+  if (ran.length && llmConfigured()) {
+    try {
+      const items = ran.map((c) => {
+        const r = runs[c.id].run;
+        const actual = r.outcome === 'threw' ? { threw: r.error } : r.res ? { response: r.res } : { returned: r.value };
+        if (r.calls && r.calls.length) actual.calls = r.calls.slice(0, 6).map((x) => ({ to: short(x.target), args: x.args, mocked: !!x.stub }));
+        return { id: c.id, title: c.title, args: c.args, expect: c.expect, actual, check: `${runs[c.id].status}: ${runs[c.id].message}` };
+      });
+      analysis = await llmAnalyse(to, { items, requirements: reqs, upstream });
+    } catch (e) {
+      warning = [warning, `Output analysis failed (${e.message}).`].filter(Boolean).join(' ');
+    }
+  }
+  if (analysis) for (const id of Object.keys(analysis.verdicts)) if (runs[id]) runs[id].analysis = analysis.verdicts[id];
+
   ctx.st.tests[to.id] = [...(ctx.st.tests[to.id] || []).filter((c) => c.aiNode !== id), ...list];
   ctx.st.runs[to.id] = { ...(ctx.st.runs[to.id] || {}), ...runs };
   const prev = ctx.st.aiNodes[id] || {};
@@ -292,7 +312,14 @@ export async function aiInject(scope, { id, fromId, toId, instruction = '', coun
     instruction,
     count: n,
     mode,
-    result: { at: Date.now(), engine, warning, upstream, caseIds: list.map((c) => c.id) }
+    result: {
+      at: Date.now(),
+      engine,
+      warning,
+      upstream,
+      caseIds: list.map((c) => c.id),
+      analysis: analysis ? { provider: analysis.provider, summary: analysis.summary, fixes: analysis.fixes, bugs: Object.values(analysis.verdicts).filter((v) => v.verdict === 'bug').length, suspicious: Object.values(analysis.verdicts).filter((v) => v.verdict === 'suspicious').length } : null
+    }
   };
   await saveState(scope, ctx.st);
   const touched = new Set([to.id]);

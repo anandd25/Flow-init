@@ -7,9 +7,13 @@ import { Handle, Position } from '@xyflow/react';
  */
 export default function AiNode({ data }) {
   const { node, fromName, toName, stats, busy, selected, onRun } = data;
+  const analysis = node.result?.analysis;
   let tone = 'idle';
   let label = node.toId ? 'Not run yet' : 'Connect to a block';
-  if (stats.total) {
+  if (analysis) {
+    tone = analysis.bugs ? 'bad' : analysis.suspicious ? 'warn' : 'good';
+    label = analysis.bugs ? `${analysis.bugs} bug${analysis.bugs > 1 ? 's' : ''} found` : analysis.suspicious ? `${analysis.suspicious} suspicious` : `${stats.total} ok`;
+  } else if (stats.total) {
     tone = stats.failed ? 'bad' : stats.errors && !stats.passed ? 'warn' : 'good';
     label = `${stats.passed}/${stats.total} passed${stats.failed ? ` · ${stats.failed} failed` : ''}${stats.errors ? ` · ${stats.errors} could not run` : ''}`;
   }
@@ -26,6 +30,11 @@ export default function AiNode({ data }) {
         <span className={toName ? '' : 'muted'}>{toName || 'pick target'}</span>
       </div>
       {node.instruction && <div className="cf-ai-instr">“{node.instruction}”</div>}
+      {analysis?.summary && (
+        <div className="cf-ai-summary" title={analysis.summary}>
+          {analysis.summary}
+        </div>
+      )}
       <div className="cf-ai-foot">
         <span className={`cf-pill pill-${tone}`}>{busy ? 'Running…' : label}</span>
         <button

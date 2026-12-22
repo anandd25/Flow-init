@@ -212,6 +212,39 @@ export async function llmBridge(block, { upstream, instruction, requirements, co
 }
 
 /**
+ * AI inject node, second half: after the target block ran, the LLM reviews every input/output pair
+ * against the code and the requirements and says whether the behaviour is correct.
+ */
+export async function llmAnalyse(block, { items, requirements, upstream }) {
+  const system =
+    'You are a senior engineer reviewing test results for ONE function. For each case you get the input that was injected, what the function actually did ' +
+    '(returned value, HTTP response, error, and calls it made to other functions), and the automatic check result. ' +
+    'Judge from the code and the requirements whether the actual behaviour is correct. ' +
+    'Verdicts: "correct" (behaviour is right for this input), "bug" (the function should have behaved differently, e.g. accepted invalid data, wrong total, crashed), ' +
+    '"suspicious" (possibly wrong, depends on intent), "bad_test" (the expectation itself was wrong, behaviour is fine). ' +
+    'Reply with JSON: {"summary":string (2-3 sentences, plain language),"cases":[{"id":string,"verdict":"correct|bug|suspicious|bad_test","explanation":string (one sentence, name the field and value)}],"fixes":[string (concrete code change, max 3)]}.';
+  const user = JSON.stringify({
+    function: { name: block.name, language: block.lang || 'javascript', file: block.file, code: block.code },
+    requirements: (block.requirements || []).map((r) => r.text).concat(requirements || []).slice(0, 8),
+    upstream: upstream ? { from: upstream.fromName, relation: upstream.relation } : null,
+    cases: items.map((i) => ({ id: i.id, title: i.title, input: compact(i.args), expected: i.expect, actual: compact(i.actual), check: i.check }))
+  });
+  const { json, provider } = await chatJSON(system, user, { maxTokens: 1800 });
+  const verdicts = {};
+  for (const c of Array.isArray(json.cases) ? json.cases : []) {
+    if (!c || typeof c.id !== 'string') continue;
+    const v = ['correct', 'bug', 'suspicious', 'bad_test'].includes(c.verdict) ? c.verdict : 'suspicious';
+    verdicts[c.id] = { verdict: v, explanation: String(c.explanation || '').slice(0, 300) };
+  }
+  return {
+    provider,
+    summary: String(json.summary || '').slice(0, 600),
+    verdicts,
+    fixes: (Array.isArray(json.fixes) ? json.fixes : []).map((f) => String(f).slice(0, 300)).slice(0, 3)
+  };
+}
+
+/**
  * Languages other than JS/TS cannot run inside Forge, so an LLM traces the code like an interpreter.
  * One call simulates several inputs for the same block. Results are labelled `simulated`.
  */

@@ -37,7 +37,7 @@ export default function AiDrawer({ node, blocks, cases, runs, engine, busy, onCh
           <h3>
             {from ? from.name : 'any input'} → {to ? to.name : '?'}
           </h3>
-          <div className="muted">Generates input JSON for the target from the real data flowing into it, runs it and evaluates.</div>
+          <div className="muted">Gives input to the target, runs it, and analyses what it outputs.</div>
         </div>
         <button className="btn btn-icon" onClick={onClose} aria-label="Close">
           ✕
@@ -107,7 +107,7 @@ export default function AiDrawer({ node, blocks, cases, runs, engine, busy, onCh
           </label>
         </div>
         <button className="btn btn-ai btn-block" disabled={busy || !to} onClick={() => onRun(instruction)}>
-          {busy ? 'Generating & running…' : '✦ Generate & run'}
+          {busy ? 'Injecting, running & analysing…' : '✦ Inject, run & analyse'}
         </button>
         <p className="muted small">Generator: {engine.label}</p>
 
@@ -130,30 +130,65 @@ export default function AiDrawer({ node, blocks, cases, runs, engine, busy, onCh
                 )}
               </>
             )}
+            {result.analysis && (
+              <div className={`cf-analysis ${result.analysis.bugs ? 'has-bugs' : 'is-ok'}`}>
+                <div className="cf-analysis-head">
+                  <span>✦ Output analysis</span>
+                  <span className="cf-analysis-count">
+                    {result.analysis.bugs ? `${result.analysis.bugs} bug${result.analysis.bugs > 1 ? 's' : ''}` : 'no bugs'}
+                    {result.analysis.suspicious ? ` · ${result.analysis.suspicious} suspicious` : ''}
+                  </span>
+                </div>
+                <p>{result.analysis.summary}</p>
+                {result.analysis.fixes?.length > 0 && (
+                  <>
+                    <div className="label">Suggested fixes</div>
+                    <ul className="cf-list">
+                      {result.analysis.fixes.map((f) => (
+                        <li key={f}>{f}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                <div className="muted small">by {result.analysis.provider}</div>
+              </div>
+            )}
             <div className="label">
-              Results · {result.engine}
+              Cases · input → {to?.name} → output
               {Object.values(runs).some((r) => r.simulated) ? ' · simulated' : ''}
             </div>
             {cases.map((c) => {
               const r = runs[c.id];
               const st = r ? r.status : 'idle';
+              const out = r?.run;
+              const output = out ? (out.outcome === 'threw' ? { threw: `${out.error?.name}: ${out.error?.message}` } : out.res ? { status: out.res.status, body: out.res.body } : out.value) : undefined;
+              const v = r?.analysis;
               return (
-                <div key={c.id} className={`cf-case st-${st}`}>
+                <div key={c.id} className={`cf-case st-${v ? (v.verdict === 'bug' ? 'failed' : v.verdict === 'correct' || v.verdict === 'bad_test' ? 'passed' : 'idle') : st}`}>
                   <div className="cf-case-head">
-                    <span className={`cf-dot dot-${st}`} />
                     <div className="cf-case-title">
                       <div>{c.title}</div>
                       <div className="cf-chips">
                         <span className="chip">{CATEGORY[c.category] || c.category}</span>
-                        <span className="chip">expects {c.expect.type}</span>
+                        <span className={`chip chk-${st}`}>check: {st}</span>
+                        {v && <span className={`chip verdict-${v.verdict}`}>AI: {v.verdict.replace('_', ' ')}</span>}
                         {r?.simulated && <span className="chip chip-sim">simulated</span>}
                       </div>
                     </div>
                   </div>
-                  <div className="cf-case-body">
-                    <pre className="cf-json">{pretty(c.args)}</pre>
+                  <div className="cf-io">
+                    <div>
+                      <div className="cf-io-label">Input given</div>
+                      <pre className="cf-json">{pretty(c.args)}</pre>
+                    </div>
+                    <div>
+                      <div className="cf-io-label">Output</div>
+                      <pre className={`cf-json ${out?.outcome === 'threw' ? 'is-err' : ''}`}>{out ? pretty(output) : 'not run'}</pre>
+                    </div>
                   </div>
-                  {r && <div className={`cf-case-msg msg-${st}`}>{r.message}</div>}
+                  {out?.calls?.length > 0 && <div className="cf-io-calls">calls: {out.calls.map((x) => `${short(x.target)}${x.stub ? ' (mocked)' : ''}`).join(' → ')}</div>}
+                  {v && <div className={`cf-case-msg msg-${v.verdict === 'bug' ? 'failed' : 'passed'}`}>✦ {v.explanation}</div>}
+                  {r && <div className="cf-case-check">Expected “{c.expect.type}”: {r.message}</div>}
                   {c.requirement && <div className="cf-case-req">Requirement: {c.requirement}</div>}
                 </div>
               );
